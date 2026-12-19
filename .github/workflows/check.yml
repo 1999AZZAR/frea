@@ -19,7 +19,7 @@ jobs:
       - run: ruff check .
       - name: Commit subjects
         if: github.event_name == 'pull_request'
-        run: scripts/check_commit_messages.sh "origin/${{ github.base_ref }}" HEAD
+        run: scripts/check_commit_messages.sh "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}"
       - name: Tests
         # Both deselected tests need the maintainer's local skills and vault.
         run: >-
