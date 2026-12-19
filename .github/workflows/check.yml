@@ -1,0 +1,28 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt -r requirements-dev.txt ruff==0.6.9
+      - run: ruff check .
+      - name: Commit subjects
+        if: github.event_name == 'pull_request'
+        run: scripts/check_commit_messages.sh "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}"
+      - name: Tests
+        # Both deselected tests need the maintainer's local skills and vault.
+        run: >-
+          pytest
+          --deselect tests/test_commands.py::test_handle_slash_command_skills
+          --deselect tests/test_providers.py::test_get_vault_secret_live
