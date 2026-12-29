@@ -196,7 +196,7 @@ class SelectPopup(Generic[T]):
                     "class:select-item.current" if is_current else "class:select-item"
                 )
             )
-            prefix = "● " if is_current and not is_focused else "  "
+            prefix = "❯ " if is_focused else ("● " if is_current else "  ")
             label = opt.label
             desc = f"  {opt.description}" if opt.description else ""
             tokens.append((style, f"{prefix}{label}"))
@@ -224,7 +224,21 @@ class SelectPopup(Generic[T]):
             focus_on_click=True,
         )
 
-        list_control = FormattedTextControl(text=self._build_list_text, focusable=False)
+        from prompt_toolkit.data_structures import Point
+        from prompt_toolkit.layout import Dimension
+
+        def cursor():
+            rows = self._cursor
+            previous = None
+            for option in self._filtered[: self._cursor + 1]:
+                if option.category and option.category != previous:
+                    rows += 1
+                    previous = option.category
+            return Point(0, rows)
+
+        list_control = FormattedTextControl(
+            text=self._build_list_text, focusable=False, get_cursor_position=cursor
+        )
 
         kb_global = KeyBindings()
         kb_search = KeyBindings()
@@ -284,7 +298,7 @@ class SelectPopup(Generic[T]):
         )
         list_win = Window(
             content=list_control,
-            height=12,
+            height=Dimension(min=1, preferred=12, max=12),
             scroll_offsets=None,  # type: ignore[arg-type]
         )
         hint_win = Window(
@@ -415,14 +429,28 @@ class ConfirmPopup:
             height=1,
         )
 
+        from prompt_toolkit.widgets import TextArea
+        from prompt_toolkit.layout import Dimension
+
+        preview = TextArea(
+            text=self.message,
+            read_only=True,
+            wrap_lines=True,
+            scrollbar=True,
+            height=Dimension(min=2, preferred=min(16, 2 + self.message.count("\n"))),
+        )
+
+        @kb.add("pageup")
+        @kb.add("pagedown")
+        def _scroll(event):
+            if event.key_sequence[0].key == "pageup":
+                preview.buffer.cursor_up(4)
+            else:
+                preview.buffer.cursor_down(4)
+
         body = HSplit(
             [
-                Window(
-                    content=FormattedTextControl(
-                        text=lambda: [("class:alert-text", f"  {self.message}  ")]
-                    ),
-                    height=2,
-                ),
+                preview,
                 buttons_win,
                 Window(
                     content=FormattedTextControl(
@@ -868,7 +896,7 @@ def fetch_gateway_models() -> List[SelectOption[str]]:
 
     Uses local cache with 6-hour TTL to ensure zero latency on subsequent calls.
     """
-    cache_path = Path.home() / ".config" / "frea" / "models_cache.json"
+    cache_path = Path.home() / ".config" / "frea" / "models_cache_v2.json"
     if cache_path.exists():
         try:
             mtime = cache_path.stat().st_mtime
@@ -918,7 +946,7 @@ def fetch_gateway_models() -> List[SelectOption[str]]:
         ),
         SelectOption(
             "stepfun/step-3.7-flash:free",
-            "stepfun/step-3.7-flash:free",
+            "kilo/stepfun/step-3.7-flash:free",
             "Free · KiloCode Gateway",
             "Free (no key)",
         ),
@@ -933,7 +961,7 @@ def fetch_gateway_models() -> List[SelectOption[str]]:
             "https://opencode.ai/zen/v1/models",
             headers={
                 "Authorization": "Bearer public",
-                "User-Agent": "opencode/1.0.0",
+                "User-Agent": "frea/0.2.0",
             },
         )
         with urllib.request.urlopen(req, timeout=2.5) as resp:
@@ -956,7 +984,7 @@ def fetch_gateway_models() -> List[SelectOption[str]]:
                     continue
                 cat = "Free (no key)" if is_free else "OpenCode Zen"
                 desc = "Free · OpenCode Zen" if is_free else "OpenCode Zen gateway"
-                options.append(SelectOption(mid, mid, desc, cat))
+                options.append(SelectOption(mid, "zen/" + mid, desc, cat))
     except Exception:
         pass
 
@@ -966,9 +994,9 @@ def fetch_gateway_models() -> List[SelectOption[str]]:
             "https://api.kilo.ai/api/gateway/models",
             headers={
                 "Authorization": "Bearer public",
-                "User-Agent": "opencode/1.0.0",
-                "HTTP-Referer": "https://opencode.ai/",
-                "X-Title": "opencode",
+                "User-Agent": "frea/0.2.0",
+                "HTTP-Referer": "https://github.com/1999AZZAR/frea",
+                "X-Title": "Frea",
             },
         )
         with urllib.request.urlopen(req, timeout=2.5) as resp:
@@ -983,7 +1011,7 @@ def fetch_gateway_models() -> List[SelectOption[str]]:
                 )
                 cat = "Free (no key)" if is_free else "KiloCode Gateway"
                 desc = "Free · KiloCode gateway" if is_free else "KiloCode gateway"
-                options.append(SelectOption(mid, mid, desc, cat))
+                options.append(SelectOption(mid, "kilo/" + mid, desc, cat))
     except Exception:
         pass
 
@@ -1093,4 +1121,3 @@ async def model_select_popup_async(
         placeholder="Search models…",
     )
     return await popup.run_async()
-

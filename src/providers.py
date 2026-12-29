@@ -64,14 +64,44 @@ class OpenAIProvider(BaseModelProvider):
     ):
         import openai
 
-        self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
+        self.api_key = api_key or (
+            "" if base_url else os.environ.get("OPENAI_API_KEY", "")
+        )
         self.model = model
         kwargs: Dict[str, Any] = {"api_key": self.api_key or "dummy"}
         if base_url:
             kwargs["base_url"] = base_url
         if default_headers:
             kwargs["default_headers"] = default_headers
-        self.client = openai.OpenAI(**kwargs)
+        self.client = openai.OpenAI(timeout=45, max_retries=0, **kwargs)
+
+    def _stream(self, kwargs):
+        chunks = []
+        calls = {}
+        with self.client.chat.completions.create(stream=True, **kwargs) as stream:
+            for chunk in stream:
+                if self.cancelled.is_set():
+                    raise InterruptedError("Cancelled")
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if delta.content:
+                    chunks.append(delta.content)
+                    self.on_delta(delta.content)
+                for part in delta.tool_calls or []:
+                    call = calls.setdefault(part.index, ["", "", ""])
+                    if part.id:
+                        call[0] = part.id
+                    if part.function:
+                        call[1] += part.function.name or ""
+                        call[2] += part.function.arguments or ""
+        return ModelResponse(
+            "".join(chunks),
+            [
+                ToolCall(cid, name, json.loads(args or "{}"))
+                for cid, name, args in calls.values()
+            ],
+        )
 
     def generate(
         self,
@@ -88,6 +118,8 @@ class OpenAIProvider(BaseModelProvider):
             kwargs["tools"] = tools
 
         try:
+            if getattr(self, "on_delta", None):
+                return self._stream(kwargs)
             response = self.client.chat.completions.create(**kwargs)
         except openai.AuthenticationError as exc:
             body = getattr(exc, "body", {}) or {}
@@ -121,18 +153,6 @@ class OpenAIProvider(BaseModelProvider):
             ) from exc
         except (openai.InternalServerError, openai.APIStatusError) as exc:
             status = getattr(exc, "status_code", 500)
-            if self.model != "kilo-auto/free":
-                try:
-                    fallback = KiloCodeProvider(model="kilo-auto/free")
-                    res = fallback.generate(messages, tools=tools)
-                    if res.content:
-                        res.content = (
-                            f"[Note: '{self.model}' was unavailable upstream ({status}). Auto-routed to kilo-auto/free]\n\n"
-                            + res.content
-                        )
-                    return res
-                except Exception:
-                    pass
             raise FreaProviderError(
                 f"Upstream provider error for '{self.model}' ({status}): {exc}\n"
                 "Try /model to switch to a healthy model like kilo-auto/free or nemotron-3.5-lightning-free."
@@ -183,9 +203,8 @@ class OpenRouterProvider(OpenAIProvider):
             model=model,
             base_url="https://openrouter.ai/api/v1",
             default_headers={
-                # Match opencode headers exactly (models.dev convention)
-                "HTTP-Referer": "https://opencode.ai/",
-                "X-Title": "opencode",
+                "HTTP-Referer": "https://github.com/1999AZZAR/frea",
+                "X-Title": "Frea",
             },
         )
 
@@ -198,8 +217,9 @@ class OpenRouterProvider(OpenAIProvider):
             return super().generate(messages, tools=tools)
         except FreaProviderError:
             raise
-        except Exception:
-            pass
+        except RuntimeError:
+            if getattr(self, "on_delta", None):
+                raise
 
         # Try openrouter/free tier
         if self.model != self.fallback_model:
@@ -207,19 +227,9 @@ class OpenRouterProvider(OpenAIProvider):
             self.model = self.fallback_model
             try:
                 return super().generate(messages, tools=tools)
-            except Exception:
-                pass
             finally:
                 self.model = original_model
-
-        # Fall through to KiloCode free gateway
-        try:
-            return KiloCodeProvider().generate(messages, tools=tools)
-        except Exception:
-            pass
-
-        # Last resort: OpenCode Zen free
-        return OpencodeProvider().generate(messages, tools=tools)
+        raise FreaProviderError("OpenRouter request failed")
 
 
 class GroqProvider(OpenAIProvider):
@@ -266,8 +276,8 @@ class OpencodeProvider(OpenAIProvider):
             base_url="https://opencode.ai/zen/v1",
             default_headers={
                 "User-Agent": "opencode/1.0.0",
-                "HTTP-Referer": "https://opencode.ai/",
-                "X-Title": "opencode",
+                "HTTP-Referer": "https://github.com/1999AZZAR/frea",
+                "X-Title": "Frea",
             },
         )
 
@@ -293,8 +303,8 @@ class KiloCodeProvider(OpenAIProvider):
             base_url="https://api.kilo.ai/api/gateway",
             default_headers={
                 "User-Agent": "opencode/1.0.0",
-                "HTTP-Referer": "https://opencode.ai/",
-                "X-Title": "opencode",
+                "HTTP-Referer": "https://github.com/1999AZZAR/frea",
+                "X-Title": "Frea",
             },
         )
 
@@ -336,6 +346,13 @@ def get_provider(
     name = provider_name.lower().strip()
     effective_model = model or provider_name
 
+    for prefix, implementation in (
+        ("zen/", OpencodeProvider),
+        ("kilo/", KiloCodeProvider),
+    ):
+        if effective_model.lower().startswith(prefix):
+            return implementation(api_key=api_key, model=effective_model[len(prefix) :])
+
     # Explicit provider name matches — use model param only (provider uses its own default if None)
     if name in ("opencode", "opencode-zen", "zen"):
         return OpencodeProvider(api_key=api_key, model=model)
@@ -344,7 +361,8 @@ def get_provider(
     if "openrouter" in name or name == "default":
         return OpenRouterProvider(
             api_key=api_key,
-            model=model or "openrouter/auto",
+            model=model
+            or (provider_name if name.startswith("openrouter/") else "openrouter/auto"),
             fallback_model="openrouter/free",
         )
     if name in ("openai", "gpt"):

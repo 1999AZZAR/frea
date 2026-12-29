@@ -21,6 +21,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 DEFAULT_TUI_CONFIG: Dict[str, Any] = {
     "$schema": "https://frea.ai/tui.json",
     "theme": "opencode",
+    "motion": "normal",
+    "animation_fps": 8,
+    "stream_interval_ms": 50,
 }
 
 

@@ -1,5 +1,6 @@
 """Interactive Terminal User Interface (TUI) REPL for Frea styled 1:1 after OpenCode."""
 
+import asyncio
 import os
 import sys
 from dataclasses import dataclass
@@ -23,12 +24,17 @@ class SlashCommandCompleter(Completer):
     """Autocompleter for interactive slash commands."""
 
     COMMANDS = [
+        ("/connect", "Connect Codex or Gemini CLI"),
+        ("/agent", "Choose agent"),
+        ("/disconnect", "Return to Frea"),
+        ("/new", "Start a fresh conversation"),
+        ("/resume", "Resume previous conversation"),
         ("/help", "Display available commands"),
         ("/status", "Show active model and session status"),
         ("/mcp", "Inspect MCP servers and registered tools"),
         ("/skills", "List discovered agent skills"),
         ("/model", "Switch or view current model"),
-        ("/compact", "Summarize older messages to free up context"),
+        ("/compact", "Trim older messages to free up context"),
         ("/collapse", "Fold response into compact peek"),
         ("/expand", "Expand folded response into full view"),
         ("/clear", "Clear terminal screen"),
@@ -71,6 +77,23 @@ class OpenCodeTUI:
     """Full-screen interactive TUI for Frea matching Kamui & OpenCode in-place rendering."""
 
     def __init__(self, repl: "OpenCodeREPL"):
+        from src.config import load_tui_config
+
+        try:
+            config = load_tui_config()
+        except OSError:
+            config = {}
+        for key in ("animation_fps", "stream_interval_ms"):
+            if not isinstance(config.get(key), int):
+                config.pop(key, None)
+        self.local_running = False
+        self.motion = config.get("motion", "normal")
+        self.fps = max(1, min(15, config.get("animation_fps", 8)))
+        self.interval = max(20, min(200, config.get("stream_interval_ms", 50))) / 1000
+        self.remote = self.active = self.login_card = None
+        self.saved_history = []
+        self._offset = 0
+        self._cache = {}
         self.repl = repl
         self.session = repl.session
         self.theme = repl.theme
@@ -91,7 +114,7 @@ class OpenCodeTUI:
 
         self.input_buffer: Buffer = Buffer(
             completer=SlashCommandCompleter(),
-            multiline=False,
+            multiline=True,
             accept_handler=self._on_input_accept,
         )
 
@@ -166,7 +189,6 @@ class OpenCodeTUI:
             model=model,
         )
         self.cards.append(card)
-        self._user_scrolled_line = None
         est_lines = (card.body.count("\n") + 2) if card.body else 3
         self._total_lines += est_lines
         return card
@@ -240,7 +262,7 @@ class OpenCodeTUI:
             target = total - 1
         else:
             target = max(0, min(self._user_scrolled_line, total - 1))
-        return Point(0, target)
+        return Point(0, max(0, target - self._offset))
 
     def _get_transcript_tokens(self) -> List[Tuple[str, str, Any]]:
         from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
@@ -262,6 +284,8 @@ class OpenCodeTUI:
 
         # Render greeting header at top of transcript
         tools_cnt, mcp_cnt = self.repl.get_stats()
+        if self.remote:
+            tools_cnt = mcp_cnt = 0
         header_tokens = get_header_tokens(
             self.session.current_model,
             os.getcwd(),
@@ -272,7 +296,43 @@ class OpenCodeTUI:
         for style, text in header_tokens:
             tokens.append((style, text, _bg_mouse))
 
+        # Keep only a screen plus overscan around the scroll anchor.
+        header = sum(t[1].count("\n") for t in tokens)
+        total = header
+        spans = []
+        fresh = {}
         for card in self.cards:
+            key = (card.body, card.status, card.collapsed, card.kind)
+            cached = self._cache.get(card.id)
+            if cached and cached[0] == key:
+                height = cached[1]
+            else:
+                count = len(card.body.splitlines())
+                if card.kind == "assistant":
+                    height = 2 + (3 if card.collapsed and count > 2 else count)
+                    if count <= 2 and not card.status:
+                        height -= 1
+                elif card.kind == "tool":
+                    height = 2 + (min(count, 1) if card.collapsed else count)
+                elif card.kind == "user":
+                    height = 1 + max(count, 1)
+                else:
+                    height = 2 + (count if count > 1 else 0)
+            fresh[card.id] = (key, height)
+            spans.append((total, total + height, card))
+            total += height
+        self._cache = fresh
+        self._total_lines = total
+        target = total if self._user_scrolled_line is None else self._user_scrolled_line
+        margin = max(60, self.app.output.get_size().rows * 2) if self.app else 60
+        self._offset = 0
+        for start, end, card in spans:
+            if end < target - margin:
+                tokens.clear()
+                self._offset = end
+                continue
+            if start > target + margin:
+                break
             is_hovered = self.hovered_card_id == card.id
             bg = f"bg:{self.theme.background_panel} " if is_hovered else ""
 
@@ -403,7 +463,6 @@ class OpenCodeTUI:
                     for line in lines:
                         tokens.append((bg + f"fg:{color}", f"  {line}\n", cm))
 
-        self._total_lines = sum(text.count("\n") for _, text, *_ in tokens)
         return tokens
 
     def _on_input_accept(self, buffer: Any) -> bool:
@@ -423,23 +482,9 @@ class OpenCodeTUI:
 
         buffer.reset()
 
-        if text.startswith("/"):
-            if self.app:
-                self.app.create_background_task(self._handle_slash_command(text))
-            else:
-                import asyncio
-
-                asyncio.create_task(self._handle_slash_command(text))
-            return True
-
-        if not self.agent_loop:
-            self.add_card("error", "Error", "Agent loop is not initialized.")
-            if self.app:
-                self.app.invalidate()
-            return True
-
         if self.app:
-            self.app.create_background_task(self._run_agent_task(text))
+            self.is_running = True
+            self.app.create_background_task(self.dispatch(text))
         return True
 
     async def _handle_slash_command(self, text: str) -> None:
@@ -447,12 +492,43 @@ class OpenCodeTUI:
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
 
+        if cmd in ("/connect", "/agent", "/disconnect", "/new", "/resume"):
+            await self.connection(cmd, arg)
+            return
+        if self.remote and cmd == "/model":
+            from src.popup import SelectOption, SelectPopup
+
+            models = await self.remote.list_models()
+            if not models:
+                self.notify("Agent", "Model selection unavailable for this CLI")
+                return
+            selected = arg or await self.show_dialog(
+                SelectPopup(
+                    title="Agent model",
+                    current=self.remote.model,
+                    options=[SelectOption(label, key) for key, label in models.items()],
+                )
+            )
+            if selected:
+                await self.remote.choose(selected)
+                self.session.current_model = self.remote.name + "/" + selected
+                self.notify("Model", self.session.current_model)
+            return
+        if self.remote and cmd in ("/compact", "/mcp", "/skills", "/status"):
+            self.notify(
+                "Agent",
+                await self.remote.status()
+                if cmd == "/status"
+                else "Managed by the external CLI",
+            )
+            return
         if cmd in ("/exit", "/quit"):
             from src.popup import ConfirmPopup
 
             popup = ConfirmPopup(title="Exit Frea", message="End this session?")
             confirmed = await self.show_dialog(popup)
             if confirmed and self.app:
+                await self.disconnect()
                 self.app.exit()
             return
 
@@ -460,17 +536,56 @@ class OpenCodeTUI:
             if not arg:
                 from src.popup import SelectPopup, fetch_gateway_models
 
-                options = fetch_gateway_models()
+                from src.popup import SelectOption
+
+                options = [
+                    SelectOption(m, m)
+                    for m in dict.fromkeys(
+                        [
+                            self.session.current_model,
+                            "openrouter/auto",
+                            "gpt-4o",
+                            "gemini-2.5-flash",
+                            "kilo-auto/free",
+                        ]
+                    )
+                ]
                 popup = SelectPopup(
                     title="Switch Model",
                     options=options,
                     current=self.session.current_model,
                     placeholder="Search models…",
                 )
-                chosen = await self.show_dialog(popup)
+
+                async def refresh_catalog():
+                    models = await asyncio.to_thread(fetch_gateway_models)
+                    current = (
+                        popup._filtered[popup._cursor].value
+                        if popup._filtered
+                        else None
+                    )
+                    popup._all_options = models
+                    popup._apply_filter(popup._filter)
+                    popup._cursor = next(
+                        (
+                            i
+                            for i, m in enumerate(popup._filtered)
+                            if m.value == current
+                        ),
+                        0,
+                    )
+                    self.refresh()
+
+                catalog = asyncio.create_task(refresh_catalog())
+                try:
+                    chosen = await self.show_dialog(popup)
+                finally:
+                    catalog.cancel()
                 if chosen:
                     try:
                         self.repl._switch_model(chosen)
+                        self.reset_session()
+                        self.saved_history = []
                         self.session.current_model = chosen
                         self.add_card("note", "Model", f"Switched model → {chosen}")
                     except Exception as exc:
@@ -480,6 +595,8 @@ class OpenCodeTUI:
             else:
                 try:
                     self.repl._switch_model(arg)
+                    self.reset_session()
+                    self.saved_history = []
                     self.session.current_model = arg
                     self.add_card("note", "Model", f"Switched model → {arg}")
                 except Exception as exc:
@@ -494,7 +611,8 @@ class OpenCodeTUI:
             popup = McpPopup()
             changed = await self.show_dialog(popup)
             if changed and self.agent_loop and hasattr(self.agent_loop, "executor"):
-                self.agent_loop.executor.reload_mcp_servers()
+                await asyncio.to_thread(self.agent_loop.executor.reload_mcp_servers)
+                self.repl.update_tools()
                 tools_cnt, mcp_cnt = self.repl.get_stats()
                 self.add_card(
                     "note",
@@ -523,6 +641,7 @@ class OpenCodeTUI:
 
         if cmd == "/clear":
             self.cards.clear()
+            self._cache.clear()
             self._total_lines = 0
             self._user_scrolled_line = None
             if self.app:
@@ -555,88 +674,313 @@ class OpenCodeTUI:
         if self.app:
             self.app.invalidate()
 
-    async def _run_agent_task(self, text: str) -> None:
-        import asyncio
-
-        self.is_running = True
-        self._user_scrolled_line = None
-
-        self.add_card("user", "You", text)
-        asst_card = self.add_card(
-            "assistant",
-            "Assistant",
-            "",
-            status=f"⠋ Thinking… ({self.session.current_model})",
-            model=self.session.current_model,
-        )
+    def refresh(self):
         if self.app:
             self.app.invalidate()
 
-        spinner_frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    async def approve(self, name, args):
+        import json
+        import difflib
+        from pathlib import Path
+        from src.popup import ConfirmPopup
 
-        async def _spinner_ticker() -> None:
-            idx = 0
-            while self.is_running:
-                frame = spinner_frames[idx % len(spinner_frames)]
-                idx += 1
-                if asst_card.status and "…" in asst_card.status:
-                    pure = asst_card.status.lstrip("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏ ")
-                    asst_card.status = f"{frame} {pure}"
-                if self.app:
-                    self.app.invalidate()
-                await asyncio.sleep(0.08)
-
-        ticker_task = asyncio.create_task(_spinner_ticker())
-
-        def on_call(name: str, args: Dict[str, Any]) -> None:
-            asst_card.status = f"⠋ Running {name}…"
-            args_str = " ".join(f"{k}={v}" for k, v in args.items())
-            self.add_card(
-                "tool", f"$ {name} {args_str}".strip(), "", status="⠋ running…"
-            )
-            self._user_scrolled_line = None
-            if self.app:
-                self.app.invalidate()
-
-        def on_result(name: str, args: Dict[str, Any], result: str) -> None:
-            asst_card.status = f"⠋ Processing… ({self.session.current_model})"
-            for c in reversed(self.cards):
-                if c.kind == "tool" and c.status and "running" in c.status:
-                    c.status = "✓ completed"
-                    c.body = result
-                    c.collapsed = True
-                    break
-            self._user_scrolled_line = None
-            if self.app:
-                self.app.invalidate()
-
-        old_on_call = getattr(self.agent_loop, "on_tool_call", None)
-        old_on_res = getattr(self.agent_loop, "on_tool_result", None)
-        self.agent_loop.on_tool_call = on_call
-        self.agent_loop.on_tool_result = on_result
-
+        details = json.dumps(args, ensure_ascii=False, indent=2)
+        if name in ("write_file", "file_write", "patch_file", "file_patch"):
+            path = Path(args["path"])
+            if path.is_file() and path.stat().st_size <= 256000:
+                before = await asyncio.to_thread(path.read_text)
+                after = args.get("content")
+                if after is None:
+                    old = args.get("old_text", args.get("target"))
+                    new = args.get("new_text", args.get("replacement"))
+                    after = (
+                        before.replace(old, new, 1) if old and new is not None else new
+                    )
+                if after is not None:
+                    details += "\n" + "".join(
+                        difflib.unified_diff(
+                            before.splitlines(True),
+                            after.splitlines(True),
+                            fromfile=str(path),
+                            tofile=str(path),
+                        )
+                    )
+        popup = ConfirmPopup("Allow once · " + name, os.getcwd() + "\n" + details)
+        popup._focus_yes = False
         try:
-            agent_result = await asyncio.to_thread(self.agent_loop.run, text)
-            asst_card.body = agent_result.final_answer
-            asst_card.status = None
-            asst_card.collapsed = self.session.response_collapsed
-            self.session.record_turn(text, agent_result.final_answer)
+            return await asyncio.wait_for(self.show_dialog(popup), 120)
+        except TimeoutError:
+            return False
+
+    def notify(self, title, message):
+        card = self.add_card("note", title, message)
+        if title == "Login":
+            self.login_card = card
+        self.refresh()
+
+    def reset_session(self):
+        self.cards.clear()
+        self._cache.clear()
+        self.session.history.clear()
+        self.session.last_response = ""
+        self._user_scrolled_line = None
+        self._total_lines = 0
+
+    async def disconnect(self):
+        if self.remote:
+            await self.remote.close()
+            self.remote = None
+            self.session.current_model, self.session.current_provider = (
+                self.local_identity
+            )
+            self.reset_session()
+
+    async def connection(self, cmd, arg):
+        from src.external import ExternalAgent
+        from src.popup import SelectOption, SelectPopup
+
+        if cmd in ("/connect", "/agent") and not arg:
+            arg = await self.show_dialog(
+                SelectPopup(
+                    title="Choose agent · new context",
+                    current=None,
+                    options=[
+                        SelectOption("Codex · existing account / ChatGPT", "codex"),
+                        SelectOption("Codex · device login", "codex device"),
+                        SelectOption("Gemini CLI · ACP", "gemini"),
+                        SelectOption("Frea · local agent", "frea"),
+                        SelectOption("OpenAI API · OPENAI_API_KEY", "openai"),
+                        SelectOption("OpenRouter · OPENROUTER_API_KEY", "openrouter"),
+                    ],
+                )
+            )
+            if not arg:
+                return
+        if cmd in ("/agent", "/connect") and arg in ("openai", "openrouter"):
+            key = arg.upper() + "_API_KEY"
+            if not os.getenv(key):
+                raise ValueError(
+                    f"Set {key} before starting Frea. Never paste keys into chat."
+                )
+            await self.disconnect()
+            model = "gpt-4o" if arg == "openai" else "openrouter/auto"
+            await self._handle_slash_command("/model " + model)
+            return
+        if cmd == "/disconnect" or (cmd in ("/agent", "/connect") and arg == "frea"):
+            await self.disconnect()
+            self.notify("Frea", self.session.current_model)
+            return
+        if cmd in ("/new", "/resume"):
+            if self.remote:
+                await self.remote.new(cmd == "/resume")
+                self.session.current_model = self.remote.name + "/" + self.remote.model
+            elif cmd == "/resume":
+                if not self.saved_history:
+                    raise ValueError("No previous local conversation")
+                old = self.session.history.copy()
+                self.reset_session()
+                self.session.history, self.saved_history = self.saved_history, old
+                for msg in self.session.history:
+                    self.add_card(msg["role"], msg["role"], msg["content"])
+                self.session.last_response = self.session.history[-1]["content"]
+                return
+            else:
+                self.saved_history = self.session.history.copy()
+            self.reset_session()
+            self.notify(
+                "Conversation", "Resumed" if cmd == "/resume" else "New context"
+            )
+            return
+        name, _, auth = arg.partition(" ")
+        candidate = ExternalAgent(name, self.approve, self.notify)
+        self.notify("Connecting", name + " · Ctrl+C to cancel")
+        try:
+            await asyncio.wait_for(candidate.connect(auth), 300)
+        except BaseException:
+            await candidate.close()
+            if candidate.methods:
+                self.notify(
+                    "Authentication",
+                    "Use /connect gemini <method> · "
+                    + ", ".join(m["id"] for m in candidate.methods),
+                )
+            raise
+        finally:
+            if self.login_card in self.cards:
+                self.cards.remove(self.login_card)
+            self.login_card = None
+        await self.disconnect()
+        self.local_identity = self.session.current_model, self.session.current_provider
+        self.saved_history = []
+        self.remote = candidate
+        self.reset_session()
+        self.session.current_provider = name
+        self.session.current_model = name + "/" + candidate.model
+        self.notify("Connected", self.session.current_model)
+
+    async def dispatch(self, text):
+        self.active = asyncio.current_task()
+        try:
+            if text.startswith("/"):
+                await self._handle_slash_command(text)
+            else:
+                await self._run_agent_task(text)
+        except asyncio.CancelledError:
+            if self.remote:
+                await self.disconnect()
+            self.notify("Cancelled", "Operation interrupted")
         except Exception as exc:
-            asst_card.status = None
-            self.add_card("error", "Error", str(exc))
+            self.add_card("error", "Error", str(exc) or type(exc).__name__)
         finally:
             self.is_running = False
-            ticker_task.cancel()
-            self.agent_loop.on_tool_call = old_on_call
-            self.agent_loop.on_tool_result = old_on_res
-            self._user_scrolled_line = None
-            if self.app:
-                self.app.invalidate()
+            self.active = None
+            self.refresh()
+
+    async def _run_agent_task(self, text):
+        from src.providers import OpenAIProvider
+
+        self.is_running = True
+        self.add_card("user", "You", text)
+        answer = self.add_card(
+            "assistant",
+            "Assistant",
+            "",
+            status="Thinking…",
+            model=self.session.current_model,
+        )
+        self.refresh()
+        loop = asyncio.get_running_loop()
+        agent = self.agent_loop
+        pending = []
+        tools = []
+        started = loop.time()
+
+        def flush():
+            if pending:
+                answer.body += "".join(pending)
+                pending.clear()
+                answer.status = None
+                self.refresh()
+
+        async def tick():
+            frame = 0
+            deadline = started + 0.2
+            while True:
+                await asyncio.sleep(self.interval)
+                flush()
+                now = loop.time()
+                if (
+                    self.motion != "normal"
+                    or now < deadline
+                    or self._is_dialog_active
+                    or self._user_scrolled_line is not None
+                ):
+                    continue
+                if tools:
+                    tools[-1].status = f"running · {int(now-started)}s"
+                if answer.status and not answer.status.startswith("Stopping"):
+                    label = answer.status.lstrip("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏ ")
+                    answer.status = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[frame % 10] + " " + label
+                    frame += 1
+                    self.refresh()
+                deadline = now + 1 / self.fps
+
+        def tool_start(name, args):
+            nonlocal started
+            started = loop.time()
+            flush()
+            answer.status = "Running " + name + "…"
+            tools.append(self.add_card("tool", "$ " + name, "", status="running"))
+            self.refresh()
+
+        def tool_end(output, success):
+            if tools:
+                card = tools.pop()
+                card.status = "✓ completed" if success else "failed"
+                card.body = str(output)
+                card.collapsed = True
+            answer.status = "Processing…"
+            self.refresh()
+
+        ticker = asyncio.create_task(tick())
+        try:
+            if self.remote:
+                try:
+                    await self.remote.run(text, pending.append)
+                except BaseException:
+                    flush()
+                    partial = answer.body
+                    await self.disconnect()
+                    if partial:
+                        self.notify("Partial response", partial)
+                    self.notify("Disconnected", "Returned to Frea")
+                    raise
+                flush()
+            else:
+                agent.history = self.session.history
+                agent.cancelled.clear()
+                provider = agent.provider
+                executor = agent.executor
+                old = agent.on_tool_call, agent.on_tool_result, executor.confirm_fn
+                agent.on_tool_call = lambda n, a: loop.call_soon_threadsafe(
+                    tool_start, n, a
+                )
+                agent.on_tool_result = lambda n, a, r: loop.call_soon_threadsafe(
+                    tool_end, r, agent.tool_success
+                )
+
+                def confirm(n, a):
+                    if agent.cancelled.is_set():
+                        return False
+                    return asyncio.run_coroutine_threadsafe(
+                        self.approve(n, a), loop
+                    ).result()
+
+                executor.confirm_fn = confirm
+                if isinstance(provider, OpenAIProvider):
+                    provider.on_delta = lambda chunk: loop.call_soon_threadsafe(
+                        pending.append, chunk
+                    )
+                    provider.cancelled = agent.cancelled
+                try:
+                    from src.tools import command_cancel
+
+                    self.local_running = True
+                    token = command_cancel.set(agent.cancelled)
+                    try:
+                        result = await asyncio.to_thread(agent.run, text)
+                    finally:
+                        self.local_running = False
+                        command_cancel.reset(token)
+                finally:
+                    agent.on_tool_call, agent.on_tool_result, executor.confirm_fn = old
+                    if isinstance(provider, OpenAIProvider):
+                        provider.on_delta = None
+                flush()
+                if agent.cancelled.is_set():
+                    raise InterruptedError("Cancelled")
+                if not result.success:
+                    raise RuntimeError(result.final_answer)
+                answer.body = result.final_answer
+            answer.collapsed = self.session.response_collapsed
+            if not self.remote:
+                self.session.record_turn(text, answer.body)
+        except Exception as exc:
+            self.add_card("error", "Error", str(exc) or type(exc).__name__)
+        finally:
+            ticker.cancel()
+            answer.status = None
+            self.is_running = False
+            self.refresh()
 
     def run(self) -> int:
         from prompt_toolkit.application import Application
         from prompt_toolkit.filters import Condition
-        from prompt_toolkit.key_binding import DynamicKeyBindings, KeyBindings, merge_key_bindings
+        from prompt_toolkit.key_binding import (
+            DynamicKeyBindings,
+            KeyBindings,
+            merge_key_bindings,
+        )
         from prompt_toolkit.layout import FloatContainer, HSplit, Layout, VSplit, Window
         from prompt_toolkit.layout.containers import WindowAlign
         from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
@@ -650,20 +994,38 @@ class OpenCodeTUI:
 
         kb = KeyBindings()
 
+        @kb.add("escape", "enter", filter=_not_dialog)
+        def _newline(event):
+            self.input_buffer.newline()
+
+        @kb.add("enter", filter=_not_dialog)
+        def _send(event):
+            self.input_buffer.validate_and_handle()
+
         @kb.add("c-o", filter=_not_dialog)
         def _toggle_fold(event: Any) -> None:
             self.toggle_last_foldable()
 
         @kb.add("c-c", filter=_not_dialog)
         def _cancel(event: Any) -> None:
-            if self.input_buffer.text:
+            if self.is_running:
+                if not self.local_running:
+                    if self.active:
+                        self.active.cancel()
+                else:
+                    self.agent_loop.cancelled.set()
+                    for card in reversed(self.cards):
+                        if card.kind == "assistant":
+                            card.status = "Stopping…"
+                            break
+            elif self.input_buffer.text:
                 self.input_buffer.reset()
             else:
                 event.app.exit()
 
         @kb.add("c-d", filter=_not_dialog)
         def _eof(event: Any) -> None:
-            if not self.input_buffer.text:
+            if not self.input_buffer.text and not self.is_running:
                 event.app.exit()
 
         @kb.add("pageup", filter=_not_dialog)
@@ -675,8 +1037,6 @@ class OpenCodeTUI:
             self.scroll_down(10)
 
         app_kb = merge_key_bindings([DynamicKeyBindings(_get_dialog_kb), kb])
-
-        tools_cnt, mcp_cnt = self.repl.get_stats()
 
         transcript_control = FormattedTextControl(
             self._get_transcript_tokens,
@@ -690,7 +1050,15 @@ class OpenCodeTUI:
             always_hide_cursor=True,
         )
 
-        self.input_window = Window(BufferControl(buffer=self.input_buffer), height=1)
+        from prompt_toolkit.layout import Dimension
+
+        self.input_window = Window(
+            BufferControl(buffer=self.input_buffer),
+            height=lambda: Dimension.exact(
+                min(6, self.input_buffer.document.line_count)
+            ),
+            wrap_lines=True,
+        )
 
         prompt_window = VSplit(
             [
@@ -704,6 +1072,12 @@ class OpenCodeTUI:
         )
 
         def get_left_status() -> List[Tuple[str, str]]:
+            width = self.app.output.get_size().columns
+            if width < 80 or self.remote:
+                label = self.session.current_provider
+                state = "working" if self.is_running else "idle"
+                return [("bold", f" {label[:16]} · {state} · /help")]
+            tools_cnt, mcp_cnt = self.repl.get_stats()
             l_toks, _ = get_statusline_tokens(
                 os.getcwd(),
                 model=self.session.current_model,
@@ -714,6 +1088,9 @@ class OpenCodeTUI:
             return l_toks
 
         def get_right_status() -> List[Tuple[str, str]]:
+            if self.app.output.get_size().columns < 80 or self.remote:
+                return []
+            tools_cnt, mcp_cnt = self.repl.get_stats()
             _, r_toks = get_statusline_tokens(
                 os.getcwd(),
                 model=self.session.current_model,
@@ -766,12 +1143,22 @@ class OpenCodeTUI:
             style=pt_style,
             mouse_support=True,
             full_screen=True,
+            min_redraw_interval=0.016,
         )
 
         try:
-            self.app.run()
+
+            async def run_app():
+                try:
+                    await self.app.run_async()
+                finally:
+                    if self.remote:
+                        await self.remote.close()
+
+            asyncio.run(run_app())
         except (KeyboardInterrupt, EOFError):
             pass
+
         return 0
 
 
@@ -794,6 +1181,13 @@ class OpenCodeREPL:
 
         # Register model switcher so /model propagates to live provider
         self.session.on_model_switch = self._switch_model
+        self.update_tools()
+        if isinstance(self.agent_loop, AgentLoop) and hasattr(
+            self.agent_loop, "provider"
+        ):
+            self.session.current_provider = self._provider_name(
+                self.agent_loop.provider
+            )
 
         # Wire live tool execution streaming into agent loop
         if self.agent_loop:
@@ -801,6 +1195,14 @@ class OpenCodeREPL:
                 self.agent_loop.on_tool_call = self._on_tool_call
             if not getattr(self.agent_loop, "on_tool_result", None):
                 self.agent_loop.on_tool_result = self._on_tool_result
+
+    def update_tools(self):
+        registry = getattr(getattr(self.agent_loop, "executor", None), "registry", None)
+        self.session.tool_names = list(getattr(registry, "_tools", {}))
+
+    @staticmethod
+    def _provider_name(provider):
+        return type(provider).__name__.removesuffix("Provider").lower()
 
     def _switch_model(self, model_name: str) -> None:
         """Hot-swap the underlying provider when the user types /model <name>."""
@@ -817,7 +1219,9 @@ class OpenCodeREPL:
         new_provider = get_provider(provider_key, model=model_name)
         if self.agent_loop:
             self.agent_loop.provider = new_provider
-        self.session.current_provider = provider_key
+        self.session.current_provider = self._provider_name(new_provider)
+        self.session.history.clear()
+        self.session.last_response = ""
 
     def _on_tool_call(self, name: str, args: Dict[str, Any]) -> None:
         from src.cards import render_tool_call
@@ -876,6 +1280,10 @@ class OpenCodeREPL:
 
     def handle_input(self, line: str) -> Tuple[bool, str]:
         """Process a single input line, dispatching to slash commands or agent loop."""
+        if isinstance(self.agent_loop, AgentLoop) and hasattr(
+            self.agent_loop, "provider"
+        ):
+            self.agent_loop.history = self.session.history
         text = line.strip()
         if not text:
             return False, ""
@@ -948,7 +1356,8 @@ class OpenCodeREPL:
         else:
             agent_result = self.agent_loop.run(text)
 
-        self.session.record_turn(text, agent_result.final_answer)
+        if getattr(agent_result, "success", True):
+            self.session.record_turn(text, agent_result.final_answer)
         from src.cards import render_response_card
 
         card = render_response_card(

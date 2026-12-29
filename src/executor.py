@@ -91,7 +91,7 @@ class ToolRegistry:
                         description=desc,
                         parameters=params,
                         func=make_caller(client, t_name),
-                        requires_confirmation=False,
+                        requires_confirmation=True,
                     )
                 )
         except Exception:

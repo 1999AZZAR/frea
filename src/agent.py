@@ -64,6 +64,9 @@ class AgentLoop:
         on_tool_call: Optional[Callable[[str, Dict[str, Any]], None]] = None,
         on_tool_result: Optional[Callable[[str, Dict[str, Any], str], None]] = None,
     ):
+        from threading import Event
+        self.cancelled = Event()
+        self.history = []
         self.provider = provider
         self.executor = executor
         self.max_steps = max_steps
@@ -84,6 +87,7 @@ class AgentLoop:
     def run(self, user_prompt: str) -> AgentRunResult:
         messages: List[Dict[str, Any]] = [
             {"role": "system", "content": self.system_prompt},
+            *self.history[-20:],
             {"role": "user", "content": user_prompt},
         ]
 
@@ -91,6 +95,8 @@ class AgentLoop:
         tool_calls_count = 0
 
         while steps_taken < self.max_steps:
+            if self.cancelled.is_set():
+                raise InterruptedError("Cancelled")
             steps_taken += 1
             tools = (
                 self.executor.get_tool_schemas()
@@ -146,6 +152,8 @@ class AgentLoop:
 
             # Execute each requested tool call
             for tc in response.tool_calls:
+                if self.cancelled.is_set():
+                    raise InterruptedError("Cancelled")
                 tool_calls_count += 1
                 if self.on_tool_call:
                     try:
@@ -158,6 +166,7 @@ class AgentLoop:
                     result.output if result.success else f"Error: {result.error}"
                 )
 
+                self.tool_success = result.success
                 if self.on_tool_result:
                     try:
                         self.on_tool_result(tc.name, tc.arguments, tool_output)

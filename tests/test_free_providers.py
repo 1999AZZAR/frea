@@ -1,4 +1,5 @@
 import sys
+import pytest
 from unittest.mock import MagicMock, patch
 
 try:
@@ -80,7 +81,7 @@ def test_get_provider_keyless_fallback(monkeypatch):
         assert provider.client.api_key == "public"
 
 
-def test_openrouter_falls_back_to_opencode():
+def test_openrouter_never_sends_messages_to_opencode():
     provider = OpenRouterProvider(
         api_key="test-key",
         model="openrouter/auto",
@@ -95,9 +96,9 @@ def test_openrouter_falls_back_to_opencode():
             "generate",
             return_value=ModelResponse(content="opencode success", tool_calls=[]),
         ) as mock_opencode_gen:
-            resp = provider.generate([{"role": "user", "content": "hi"}])
-            assert resp.content == "opencode success"
-            mock_opencode_gen.assert_called_once()
+            with pytest.raises(RuntimeError, match="OpenRouter failed"):
+                provider.generate([{"role": "user", "content": "hi"}])
+            mock_opencode_gen.assert_not_called()
 
 
 def test_keyless_agent_loop_execution(monkeypatch):

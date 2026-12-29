@@ -26,10 +26,7 @@ def headless_run(config: CLIConfig) -> int:
     model_name = config.model or frea_cfg.get("model") or "kilo-auto/free"
     auto_approve = config.yes or frea_cfg.get("auto_approve", False)
 
-    try:
-        provider = get_provider(model_name)
-    except Exception:
-        provider = get_provider("kilo-auto/free")
+    provider = get_provider(model_name)
 
     executor = ToolExecutor(auto_approve=auto_approve)
     agent = AgentLoop(provider=provider, executor=executor)
@@ -43,10 +40,7 @@ def interactive_run(config: CLIConfig) -> int:
     model_name = config.model or frea_cfg.get("model") or "kilo-auto/free"
     auto_approve = config.yes or frea_cfg.get("auto_approve", False)
 
-    try:
-        provider = get_provider(model_name)
-    except Exception:
-        provider = get_provider("kilo-auto/free")
+    provider = get_provider(model_name)
 
     executor = ToolExecutor(auto_approve=auto_approve)
     agent = AgentLoop(provider=provider, executor=executor)

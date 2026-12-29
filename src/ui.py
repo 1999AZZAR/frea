@@ -263,6 +263,8 @@ def get_header_tokens(
     tokens.append((f"fg:{theme.text_muted}", "Type "))
     tokens.append((f"fg:{theme.accent} bold", "/help"))
     tokens.append((f"fg:{theme.text_muted}", " for commands, "))
+    tokens.append((f"fg:{theme.accent} bold", "/connect"))
+    tokens.append((f"fg:{theme.text_muted}", " for agents, "))
     tokens.append((f"fg:{theme.accent} bold", "/model"))
     tokens.append((f"fg:{theme.text_muted}", " to switch, "))
     tokens.append((f"fg:{theme.accent} bold", "/status"))

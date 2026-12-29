@@ -1,6 +1,8 @@
 """Core agent execution tools for Frea harness (Kamui & OpenCode architecture)."""
 
 from dataclasses import dataclass, field
+from contextvars import ContextVar
+import signal
 import fnmatch
 import os
 from pathlib import Path
@@ -10,6 +12,8 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 import uuid
+
+command_cancel = ContextVar("command_cancel", default=None)
 
 MAX_COMMAND_OUTPUT = 32 * 1024  # 32KB output cap
 MAX_SEARCH_OUTPUT = 16 * 1024  # 16KB search output cap
@@ -380,14 +384,48 @@ def run_command(
             )
 
     try:
-        proc = subprocess.run(
-            command,
-            shell=True,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        cancel = command_cancel.get()
+        if cancel is None:
+            proc = subprocess.run(
+                command,
+                shell=True,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        else:
+            if cancel.is_set():
+                return ToolResult(success=False, error="Cancelled")
+            with subprocess.Popen(
+                command,
+                shell=True,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=os.name == "posix",
+            ) as child:
+                deadline = time.monotonic() + timeout
+                while True:
+                    if cancel.is_set() or time.monotonic() >= deadline:
+                        if os.name == "posix":
+                            os.killpg(child.pid, signal.SIGKILL)
+                        else:
+                            child.kill()
+                        child.wait()
+                        if cancel.is_set():
+                            return ToolResult(success=False, error="Cancelled")
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    try:
+                        stdout, stderr = child.communicate(timeout=0.1)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+                proc = subprocess.CompletedProcess(
+                    command, child.returncode, stdout, stderr
+                )
         success = proc.returncode == 0
         output = proc.stdout
         if len(output) > MAX_COMMAND_OUTPUT:

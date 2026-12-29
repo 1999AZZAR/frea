@@ -19,6 +19,7 @@ class SessionState:
     history: List[Dict[str, Any]] = field(default_factory=list)
     response_collapsed: bool = False
     last_response: str = ""
+    tool_names: List[str] = field(default_factory=list)
 
     on_model_switch: Optional[Callable[[str], None]] = field(
         default=None, repr=False, compare=False
@@ -32,13 +33,18 @@ class SessionState:
 
 HELP_TEXT = """Available commands:
   /help                 - Display this help message
+  TUI keys              - Esc then Enter for newline, Ctrl+C to stop, PgUp/PgDn to scroll
+  /new                  - Start a fresh conversation
+  /connect, /agent      - Choose Codex, Gemini CLI or Frea (TUI)
+  /disconnect           - Return to Frea (TUI)
+  /resume               - Resume previous agent session (TUI)
   /status               - View session status, MCP servers, and active model
   /mcp                  - Inspect and toggle MCP servers
   /skills               - List discovered agent skills
   /model <name>         - View or switch current model
   /expand               - Expand folded response (full view)
   /collapse             - Fold response into compact peek
-  /compact              - Summarize older messages to free up context
+  /compact              - Trim older messages to free up context
   /clear                - Clear terminal screen
   /exit or /quit        - Exit interactive session
 """
@@ -56,6 +62,10 @@ def handle_slash_command(user_input: str, session: SessionState) -> CommandResul
 
     if cmd == "/help":
         return CommandResult(handled=True, output=HELP_TEXT)
+    elif cmd == "/new":
+        session.history.clear()
+        session.last_response = ""
+        return CommandResult(handled=True, output="New conversation")
     elif cmd == "/status":
         turns = len(session.history) // 2
         mcp_servers = []
@@ -64,7 +74,7 @@ def handle_slash_command(user_input: str, session: SessionState) -> CommandResul
 
             specs = get_all_mcp_servers_config()
             for name, spec in specs.items():
-                status = "Connected" if spec.get("enabled", True) else "Disabled"
+                status = "Enabled" if spec.get("enabled", True) else "Disabled"
                 mcp_servers.append((name, status))
         except Exception:
             pass
@@ -83,7 +93,7 @@ def handle_slash_command(user_input: str, session: SessionState) -> CommandResul
             f"Model: {session.current_model}",
             f"Provider: {session.current_provider}",
             f"History: {len(session.history)} messages ({turns} turns)",
-            "Tools: 11 active tools (read_file, write_file, patch_file, list_directory, grep, glob, run_command, command_status, stop_command, update_plan, skill)",
+            f"Tools: {len(session.tool_names)} registered ({', '.join(session.tool_names)})",
         ]
 
         if mcp_servers:

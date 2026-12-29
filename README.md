@@ -1,4 +1,77 @@
-# Frea - Freak Robotic Entity with Amusement
+# Frea — terminal coding assistant
+
+Frea can run its own tool loop against a model API or control a local Codex or Gemini CLI process. Use a trusted workspace. Local tools have your operating system permissions.
+
+## Quick start
+
+Use Python 3.13, as in CI. From the repository root run
+
+```sh
+python3.13 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python src/main.py
+```
+
+If the environment was provisioned by Codex, activate the existing .venv and skip installation. Open **/connect** in an interactive terminal. Browsing help and choosing an agent do not require a model API key.
+
+| Command | What happens |
+|---|---|
+| /connect codex | Starts Codex app-server over stdio. Uses the current CLI account if present. Otherwise follow the ChatGPT sign-in link |
+| /connect codex device | Requests device sign-in when signed out. Open the verification page in your browser and enter the displayed code there |
+| /connect gemini | Starts Gemini CLI with --acp. Sign in through the CLI first or use a method advertised by the agent with /connect gemini METHOD |
+| /connect openai | Selects gpt-4o using OPENAI_API_KEY. API billing is separate from ChatGPT access |
+| /connect openrouter | Selects openrouter/auto using OPENROUTER_API_KEY |
+| /agent | Opens the same picker as /connect |
+| /disconnect | Closes the external client and returns to Frea. The underlying CLI account stays signed in |
+
+Install [Codex CLI](https://github.com/openai/codex) or [Gemini CLI](https://github.com/google-gemini/gemini-cli) separately on PATH for the relevant connector. The adapters are experimental. Authentication, models, limits and tool policies depend on the installed CLI and your account. Never paste keys, login links or device codes into chat. Use the CLI's own account controls to change accounts. External processes run in the current directory with a limited set of environment variables. They can still access files and their own settings. Review workspace trust and agent permissions before connecting.
+
+## Working in the TUI
+
+- **Enter** sends. **Esc then Enter** inserts a newline. The editor grows to six lines. Use **PgUp/PgDn** to scroll and **Ctrl+O** to fold a card.
+- **/status** shows the active provider or external connection. Token and quota information is shown when reported by Codex. **/model** opens the picker. Switching local models clears the session. Explicit gateway model identifiers include `zen/MODEL` and `kilo/MODEL`. Unknown local model IDs may resolve to OpenRouter. Check /status before sending private material.
+- **/clear** clears the screen. **/new** starts a fresh conversation. **/resume** switches to the previous conversation within the same connection if supported. Local history is held in memory. Frea sends up to 20 prior successful user/assistant messages. **/compact** trims local history to ten messages. External agents manage their own context.
+- **Ctrl+C** during work requests cancellation. External interruption closes the connection. Local network reads may wait for the next chunk or timeout. Background jobs can outlive a turn. Cancellation cannot undo completed changes. While idle Ctrl+C clears your draft or exits if empty.
+- Review permission prompts with PgUp/PgDn. **N** rejects, **Y** approves once. Local writes, shell execution and MCP calls require approval by default. External agents decide which operations require a request. Frea declines unsupported permission requests.
+- **/help**, **/skills**, **/mcp**, **/expand**, **/collapse** and **/exit** provide additional controls.
+
+## Configuration and automation
+
+Frea reads config.json and tui.json under `$XDG_CONFIG_HOME/frea` or `~/.config/frea`. The default local model is openrouter/auto. Set credentials in your environment before launch. Other supported names include GEMINI_API_KEY, GROQ_API_KEY, OPENCODE_API_KEY and KILO_API_KEY. Sending prompts to a gateway is subject to that gateway's own routing policy.
+
+Example tui.json
+
+```json
+{
+  "motion": "normal",
+  "animation_fps": 8,
+  "stream_interval_ms": 50
+}
+```
+
+Use reduced or off for static activity labels. Streaming still updates the answer. Frame rate is capped at 15 and the flush interval is bounded to 20–200 ms. Non-interactive runs use the local agent without TUI animation or external sign-in.
+
+```sh
+python src/main.py --help
+python src/main.py -m gpt-4o -p "Explain this repository"
+```
+
+Avoid --yes unless you intend to approve all local tool requests.
+
+## Development
+
+```sh
+python -m pip install -r requirements-dev.txt ruff==0.6.9
+ruff check .
+pytest --deselect tests/test_commands.py::test_handle_slash_command_skills --deselect tests/test_providers.py::test_get_vault_secret_live
+```
+
+These exclusions match CI and require the maintainer's skills and vault. See the [TUI audit and benchmark](docs/audit-tui-ux.md) for implementation notes. The original interface is documented below for historical reference.
+
+<details>
+<summary>Legacy Gemini interface and demo</summary>
+
 
 ## Table Of Content
 
@@ -257,3 +330,5 @@ stateDiagram
 
 > note:
 > You can incorporate Frea into your bash terminal by following [this step](docs/alias.md).
+
+</details>
