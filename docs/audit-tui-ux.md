@@ -1,5 +1,21 @@
 # Audit Frea • TUI, pengalaman pengguna dan koneksi agen
 
+## Audit ulang antarmuka terminal
+
+Pengujian menggunakan output ANSI dari proses Frea dalam pseudo-terminal, lalu dirender dengan xterm.js dalam mode warna 24-bit. Profil minimal mencatat 87 alat HeLa pada saat pengujian. Jumlah ini dapat berubah sesuai instalasi.
+
+| Masalah pada versi 07395e4 | Hasil pemeriksaan ulang |
+|---|---|
+| Logo dan area kosong | Saat sesi kosong, logo dua warna berada di tengah bersama lokasi proyek dan pintasan. Percakapan menggunakan header ringkas agar ruang baca tetap luas. |
+| Model muncul dua kali dan bantuan terpotong | Satu footer menghitung lebar sel. Model muncul sekali pada 40×12, 80×24 dan 110×26. Label panjang disingkat dengan elipsis. |
+| Kontras rendah | Warna teks sekunder berubah dari #808080 ke #b4b9cb. Fokus menggunakan penanda panah dan latar peach. |
+| Katalog datar | /hela tools mengelompokkan alat berdasarkan organel. Pencarian genome menghasilkan 31 pilihan. Panah bawah memindahkan fokus dan Ctrl+C menutup dialog. |
+| Pilihan agen sulit dibedakan | /connect memisahkan Native, External CLI dan API key. Latar dialog menutupi transkrip. Pada 40 kolom, deskripsi disembunyikan dan daftar bisa digulir. |
+| Startup gagal ketika direktori konfigurasi hanya bisa dibaca | Pembacaan konfigurasi dapat memakai nilai bawaan ketika pembuatan direktori gagal. Penyimpanan tetap memerlukan izin tulis. |
+
+Tes otomatis juga mencakup lebar karakter Unicode, label panjang, sesi eksternal dan kondisi tanpa HeLa. Pemeriksaan visual ini terbatas pada tema terminal gelap. Belum ada uji dengan pembaca layar atau terminal Windows. Hasil pemeriksaan awal di bawah disimpan untuk perbandingan.
+
+
 ## Pembaruan setelah implementasi
 
 Temuan di bawah merekam kondisi awal. Lihat [README](../README.md) untuk perintah yang sudah tersedia. Frea kini memiliki sesi lokal dan dua konektor eksperimental, satu agen aktif per sesi. Perpindahan agen tidak meneruskan percakapan. Frea mengirim maksimal 20 pesan sukses sebelumnya dan tidak mengirim ulang keluaran alat lintas giliran. Riwayat lokal serta sesi sebelumnya tersedia di memori selama koneksi aktif.

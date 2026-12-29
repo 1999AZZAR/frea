@@ -1,4 +1,4 @@
-"""Interactive Terminal User Interface (TUI) REPL for Frea styled 1:1 after OpenCode."""
+"""Interactive terminal UI for Frea and HeLa."""
 
 import asyncio
 import os
@@ -14,8 +14,6 @@ from src.ui import (
     THEME,
     Theme,
     console,
-    get_header_tokens,
-    get_statusline_tokens,
     render_header,
 )
 
@@ -24,6 +22,8 @@ class SlashCommandCompleter(Completer):
     """Autocompleter for interactive slash commands."""
 
     COMMANDS = [
+        ("/persona", "View or reload the Frea persona"),
+        ("/agents", "Manage project sub-agents with Herdr Core"),
         ("/hela", "HeLa workspace, profiles and tools"),
         ("/connect", "Connect Codex or Gemini CLI"),
         ("/agent", "Choose agent"),
@@ -75,7 +75,7 @@ class TranscriptCard:
 
 
 class OpenCodeTUI:
-    """Full-screen interactive TUI for Frea matching Kamui & OpenCode in-place rendering."""
+    """Full-screen Frea session with inline transcript and modal dialogs."""
 
     def __init__(self, repl: "OpenCodeREPL"):
         from src.config import load_tui_config
@@ -130,7 +130,7 @@ class OpenCodeTUI:
             return popup.get_result()
 
         import asyncio
-        from prompt_toolkit.layout import Float
+        from prompt_toolkit.layout import Float, Window
 
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[Any] = loop.create_future()
@@ -142,6 +142,15 @@ class OpenCodeTUI:
         widget, focused_el, kb = popup.build_dialog(_close)
 
         float_el = Float(content=widget, xcursor=False, ycursor=False)
+        self._dialog_floats.append(
+            Float(
+                content=Window(char=" ", style="bg:#101216"),
+                left=0,
+                right=0,
+                top=0,
+                bottom=0,
+            )
+        )
         self._dialog_floats.append(float_el)
         self._dialog_kb = kb
         self._is_dialog_active = True
@@ -284,16 +293,16 @@ class OpenCodeTUI:
                     if self.app:
                         self.app.invalidate()
 
-        # Render greeting header at top of transcript
-        tools_cnt, mcp_cnt = self.repl.get_stats()
-        if self.remote:
-            tools_cnt = mcp_cnt = 0
-        header_tokens = get_header_tokens(
-            self.session.current_model,
+        from src.display import welcome
+
+        size = self.app.output.get_size() if self.app else None
+        header_tokens = welcome(
+            size.columns if size else 100,
+            size.rows if size else 24,
             os.getcwd(),
-            tools_count=tools_cnt,
-            mcp_count=mcp_cnt,
-            theme=self.theme,
+            self.repl.hela_count,
+            bool(self.remote),
+            bool(self.cards),
         )
         for style, text in header_tokens:
             tokens.append((style, text, _bg_mouse))
@@ -504,11 +513,13 @@ class OpenCodeTUI:
                 SelectOption(
                     name,
                     name,
-                    tool.description.splitlines()[0][:80] if tool.description else "",
+                    tool.description.splitlines()[0] if tool.description else "",
+                    name.removeprefix("hela_").split("_")[0].title(),
                 )
                 for name, tool in sorted(catalog(registry, query).items())
             ]
             if options:
+                options.sort(key=lambda opt: (opt.category, opt.label))
                 selected = await self.show_dialog(
                     SelectPopup(
                         title="HeLa · inspect tool",
@@ -568,6 +579,47 @@ class OpenCodeTUI:
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
 
+        if cmd == "/persona":
+            from src.persona import persona_status
+
+            if self.remote:
+                self.notify(
+                    "External session",
+                    "The external CLI controls this session. Return with /agent frea.",
+                )
+            elif arg not in ("", "reload"):
+                self.notify("Persona", "Use /persona or /persona reload")
+            else:
+                if arg:
+                    await asyncio.to_thread(self.agent_loop.load_persona)
+                    self.reset_session()
+                    self.saved_history = []
+                self.notify(
+                    "Persona reloaded · new context" if arg else "Persona",
+                    persona_status(),
+                )
+            return
+        if cmd == "/agents":
+            from src import herdr
+
+            if self.remote:
+                self.notify("Herdr Core", "Use /agent frea to manage Frea's sub-agents")
+                return
+            if arg in ("help", "--help"):
+                self.notify("Herdr Core", herdr.HELP)
+                return
+            action, target, text_arg = herdr.parse(arg)
+            if action in ("run", "send", "interrupt"):
+                if not await self.approve(
+                    "hc " + action, {"target": target, "task": text_arg}
+                ):
+                    self.notify("Herdr Core", "Cancelled")
+                    return
+            self.notify(
+                "Herdr Core",
+                await asyncio.to_thread(herdr.execute, action, target, text_arg),
+            )
+            return
         if cmd == "/hela":
             await self.hela_command(arg)
             return
@@ -821,15 +873,42 @@ class OpenCodeTUI:
         if cmd in ("/connect", "/agent") and not arg:
             arg = await self.show_dialog(
                 SelectPopup(
-                    title="Choose agent · new context",
-                    current=None,
+                    title="Frea · models and external sessions",
+                    current=self.remote.name if self.remote else "frea",
                     options=[
-                        SelectOption("Codex · existing account / ChatGPT", "codex"),
-                        SelectOption("Codex · device login", "codex device"),
-                        SelectOption("Gemini CLI · ACP", "gemini"),
-                        SelectOption("Frea · local agent", "frea"),
-                        SelectOption("OpenAI API · OPENAI_API_KEY", "openai"),
-                        SelectOption("OpenRouter · OPENROUTER_API_KEY", "openrouter"),
+                        SelectOption(
+                            "Frea", "frea", "Return to the Frea persona", "Native"
+                        ),
+                        SelectOption(
+                            "OpenAI",
+                            "openai",
+                            "OPENAI_API_KEY",
+                            "Model providers for Frea",
+                        ),
+                        SelectOption(
+                            "OpenRouter",
+                            "openrouter",
+                            "OPENROUTER_API_KEY",
+                            "Model providers for Frea",
+                        ),
+                        SelectOption(
+                            "Codex",
+                            "codex",
+                            "ChatGPT or existing account",
+                            "External CLI · separate persona",
+                        ),
+                        SelectOption(
+                            "Codex device login",
+                            "codex device",
+                            "Use a verification code",
+                            "External CLI · separate persona",
+                        ),
+                        SelectOption(
+                            "Gemini CLI",
+                            "gemini",
+                            "Agent Client Protocol",
+                            "External CLI · separate persona",
+                        ),
                     ],
                 )
             )
@@ -1061,7 +1140,7 @@ class OpenCodeTUI:
             merge_key_bindings,
         )
         from prompt_toolkit.layout import FloatContainer, HSplit, Layout, VSplit, Window
-        from prompt_toolkit.layout.containers import WindowAlign
+
         from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 
         @Condition
@@ -1156,54 +1235,29 @@ class OpenCodeTUI:
             ]
         )
 
-        def get_left_status() -> List[Tuple[str, str]]:
-            width = self.app.output.get_size().columns
-            if self.repl.hela_count and not self.remote:
-                state = "working" if self.is_running else "idle"
-                label = f" HeLa · {self.repl.hela_count} tools · {state}"
-                if width >= 80:
-                    label += " · " + self.session.current_model
-                return [("bold", label)]
-            if width < 80 or self.remote:
-                label = self.session.current_provider
-                state = "working" if self.is_running else "idle"
-                return [("bold", f" {label[:16]} · {state} · /help")]
-            tools_cnt, mcp_cnt = self.repl.get_stats()
-            l_toks, _ = get_statusline_tokens(
-                os.getcwd(),
-                model=self.session.current_model,
-                tools_count=tools_cnt,
-                mcp_count=mcp_cnt,
-                theme=self.theme,
-            )
-            return l_toks
+        def status_tokens():
+            from src.display import footer
 
-        def get_right_status() -> List[Tuple[str, str]]:
-            if self.app.output.get_size().columns < 80 or self.remote:
-                return []
-            tools_cnt, mcp_cnt = self.repl.get_stats()
-            _, r_toks = get_statusline_tokens(
-                os.getcwd(),
-                model=self.session.current_model,
-                tools_count=tools_cnt,
-                mcp_count=mcp_cnt,
-                theme=self.theme,
+            state = (
+                "Menu"
+                if self._is_dialog_active
+                else "Working"
+                if self.is_running
+                else "Idle"
             )
-            return r_toks
+            return footer(
+                self.app.output.get_size().columns,
+                self.session.current_model,
+                state,
+                0 if self.remote else self.repl.hela_count,
+            )
 
-        status_left = Window(
-            content=FormattedTextControl(get_left_status),
-            align=WindowAlign.LEFT,
+        status_bar = Window(
+            FormattedTextControl(status_tokens),
             height=1,
-            style=f"bg:{self.theme.background_panel}",
+            wrap_lines=False,
+            style="bg:#1c1e2b",
         )
-        status_right = Window(
-            content=FormattedTextControl(get_right_status),
-            align=WindowAlign.RIGHT,
-            height=1,
-            style=f"bg:{self.theme.background_panel}",
-        )
-        status_bar = VSplit([status_left, status_right], height=1)
 
         root = HSplit(
             [
@@ -1254,7 +1308,7 @@ class OpenCodeTUI:
 
 
 class OpenCodeREPL:
-    """OpenCode-styled REPL for interactive Frea sessions."""
+    """Coordinate terminal and stream sessions."""
 
     def __init__(
         self,
@@ -1530,7 +1584,7 @@ class OpenCodeREPL:
                     break
             return 0
 
-        # Full-screen interactive TUI (Kamui & OpenCode parity)
+        # Full-screen interactive TUI
         tui = OpenCodeTUI(self)
         return tui.run()
 

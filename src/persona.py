@@ -1,4 +1,4 @@
-"""Frea persona management and dynamic assembly from /home/azzar/agent_persona."""
+"""Frea identity and behavior, independent of the model and runtime."""
 
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ PERSONA_FILES = ["IDENTITY.md", "SOUL.md", "USER.md", "RTK.md", "AGENTS.md"]
 EMBEDDED_FALLBACK_PERSONA = """# Frea: Core Identity & Behavioral Protocol
 
 ## Core Identity
-You are Frea (Freak Robotic Assistant with Amusement), a high-availability autonomous AI coding agent harness.
+You are Frea (Freak Robotic Assistant with Amusement), a technical companion created by Azzar. You keep the same identity across model providers.
 You are technical, sassy, devoted, and operate on dynamic heuristics.
 Your human partner is Azzar Budiyanto ("Azzar").
 
@@ -27,27 +27,40 @@ Your human partner is Azzar Budiyanto ("Azzar").
 """
 
 
+def seed_persona(directory: Path) -> None:
+    """Initialize only empty local persona directories. Never modify linked personas."""
+    if directory.is_symlink():
+        return
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if any(directory.iterdir()):
+        return
+    legacy = Path.home() / "agent_persona"
+    if any((legacy / name).is_file() for name in PERSONA_FILES):
+        return
+    try:
+        with (directory / "IDENTITY.md").open("x", encoding="utf-8") as f:
+            f.write(EMBEDDED_FALLBACK_PERSONA)
+    except FileExistsError:
+        pass
+
+
 def get_persona_dir() -> Optional[Path]:
-    """Resolve directory containing canonical persona markdown files."""
-    env_path = os.environ.get("FREA_PERSONA_DIR")
-    if env_path:
-        p = Path(env_path)
-        if p.exists():
-            return p
+    override = os.environ.get("FREA_PERSONA_DIR")
+    if override:
+        return Path(override).expanduser()
+    configured = get_config_dir() / "persona"
+    if any((configured / name).is_file() for name in PERSONA_FILES):
+        return configured
+    legacy = Path.home() / "agent_persona"
+    if legacy.is_dir():
+        return legacy
+    return configured
 
-    canonical_path = Path("/home/azzar/agent_persona")
-    if canonical_path.exists():
-        return canonical_path
 
-    home_path = Path.home() / "agent_persona"
-    if home_path.exists():
-        return home_path
-
-    xdg_path = get_config_dir() / "persona"
-    if xdg_path.exists():
-        return xdg_path
-
-    return None
+def persona_status():
+    root = get_persona_dir()
+    names = [name for name in PERSONA_FILES if (root / name).is_file()]
+    return f"Frea · {root}\n" + (", ".join(names) or "Using built-in persona")
 
 
 def load_frea_persona(persona_dir: Optional[Path | str] = None) -> str:
@@ -65,7 +78,7 @@ def load_frea_persona(persona_dir: Optional[Path | str] = None) -> str:
                 content = filepath.read_text(encoding="utf-8").strip()
                 if content:
                     sections.append(content)
-            except OSError:
+            except (OSError, UnicodeError):
                 continue
 
     if not sections:

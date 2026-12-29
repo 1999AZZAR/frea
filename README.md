@@ -1,6 +1,33 @@
-# Frea — native CLI agent for HeLa
+# Frea — CLI harness for the Frea persona and HeLa tools
 
-Frea can run its own tool loop against a model API or control a local Codex or Gemini CLI process. Use a trusted workspace. Local tools have your operating system permissions.
+Frea supplies the identity and the conversation loop. A model provider supplies inference. HeLa supplies MCP tools. Optional Herdr Core (`hc`) manages sub-agent terminals. Local tools run with your OS permissions.
+
+## Personalize Frea
+
+Run `src/frea persona` or use **/persona** to see the active directory and filenames. A fresh setup creates `~/.config/frea/persona/IDENTITY.md` (under `$XDG_CONFIG_HOME` when set). Edit it and use **/persona reload** to start a fresh context. The native loop keeps the same persona when switching model providers. Connecting a separate Codex or Gemini CLI hands control to that CLI until **/agent frea**.
+
+Frea reads `IDENTITY.md`, `SOUL.md`, `USER.md`, `RTK.md` and `AGENTS.md` in order. These instructions go to the selected model provider. Keep secrets out of them. `FREA_PERSONA_DIR` overrides the config directory. Existing installations can keep using `~/agent_persona` until the config persona is populated.
+
+## Delegate with Herdr Core
+
+Install [Herdr Core](https://github.com/herdrdev/herdr-core) on PATH and configure a trusted [agent template](https://github.com/herdrdev/herdr-core/blob/HEAD/docs/templates.md) such as `reviewer`. Configure the child CLI's own authentication. Run these examples from the same working directory, substituting the returned terminal address for `t1`.
+
+```sh
+src/frea agents templates
+src/frea agents run reviewer "Review the current diff without editing files"
+src/frea agents list
+src/frea agents read t1
+src/frea agents send t1 "Summarize the highest priority issue"
+src/frea agents interrupt t1
+```
+
+In the TUI use **/agents** with the same arguments. Run, send and interrupt require confirmation there. Manual commands work independently of model delegation. The adapter passes your task without adding conversation history or persona files. Herdr manages execution and terminal state. Directory labels filter the list and targets, but provide no sandbox. A template can access workspace files and run commands. After a timeout, check the list before retrying.
+
+### Let Frea choose sub-agents
+
+Run `FREA_HC_TEMPLATES=reviewer,researcher src/frea` with your own installed template names. This enables the native model's `delegate_agent` tool. By default the list is empty. Frea skips this tool inside an HC terminal to avoid recursive delegation.
+
+The model chooses a template and drafts a task. Review it before approving. Existing auto-approval settings also apply here. Each approved task can run tools and consume a separate model quota. Its report (last 12,000 characters) goes back to your model provider for synthesis. Use only trusted templates. Frea allows up to three sequential delegations per user turn and closes delegation for that turn on rejection or failure. HC checks in after 45 seconds. A timeout or cancelling Frea can leave work running. Check `/agents list` and use `/agents interrupt t1` if needed.
 
 ## Quick start
 

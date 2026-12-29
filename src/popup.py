@@ -14,6 +14,9 @@ returns the user's choice, and restores the parent terminal state cleanly.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from prompt_toolkit.application import get_app
+from prompt_toolkit.utils import get_cwidth
+from src.display import fit
 import json
 from pathlib import Path
 import time
@@ -71,32 +74,32 @@ POPUP_STYLE_DICT = {
     # Dim backdrop via bg color on outermost container
     "popup-backdrop": "bg:#0a0a0a",
     # Dialog frame / panel
-    "frame.border": "#504945 bg:#141414",
-    "frame.label": "#d4be98 bold bg:#141414",
+    "frame.border": "#aeb4c9 bg:#191c28",
+    "frame.label": "#eeeef6 bold bg:#191c28",
     # List items
-    "select-item": "#d4be98 bg:#141414",
-    "select-item.focused": "bg:#d4be98 #1d2021 bold",
-    "select-item.current": "#d8a657 bold bg:#141414",
-    "select-category": "#a89984 bold bg:#141414",
+    "select-item": "#eeeef6 bg:#191c28",
+    "select-item.focused": "bg:#ffb88a #161821 bold",
+    "select-item.current": "#ffb88a bold bg:#191c28",
+    "select-category": "#c4a7ff bold bg:#191c28",
     # Search input
-    "search-label": "#a89984 bg:#141414",
-    "search-input": "#d4be98 bg:#141414",
-    "search-cursor": "#d8a657",
+    "search-label": "#c4a7ff bg:#191c28",
+    "search-input": "#eeeef6 bg:#191c28",
+    "search-cursor": "#ffb88a",
     # Footer hints
-    "hint-key": "#a89984 bg:#141414",
-    "hint-label": "#504945 bg:#141414",
+    "hint-key": "#c4a7ff bg:#191c28",
+    "hint-label": "#aeb4c9 bg:#191c28",
     # Confirm dialog buttons
-    "btn": "#a89984 bg:#141414",
-    "btn.focused": "bg:#d4be98 #1d2021 bold",
-    "btn.yes": "#89b482 bg:#141414",
-    "btn.no": "#ea6962 bg:#141414",
+    "btn": "#c4a7ff bg:#191c28",
+    "btn.focused": "bg:#ffb88a #161821 bold",
+    "btn.yes": "#89b482 bg:#191c28",
+    "btn.no": "#ea6962 bg:#191c28",
     # Alert
-    "alert-text": "#d4be98 bg:#141414",
+    "alert-text": "#eeeef6 bg:#191c28",
     # MCP server manager
-    "status-enabled": "#89b482 bold bg:#141414",
-    "status-disabled": "#7c6f64 bg:#141414",
-    "server-name": "#d4be98 bold bg:#141414",
-    "server-desc": "#a89984 bg:#141414",
+    "status-enabled": "#89b482 bold bg:#191c28",
+    "status-disabled": "#adb2c7 bg:#191c28",
+    "server-name": "#eeeef6 bold bg:#191c28",
+    "server-desc": "#c4a7ff bg:#191c28",
 }
 
 POPUP_STYLE = Style.from_dict(POPUP_STYLE_DICT)
@@ -176,15 +179,24 @@ class SelectPopup(Generic[T]):
             return
         self._cursor = (self._cursor + delta) % len(self._filtered)
 
+    def _width(self):
+        return max(8, min(94, get_app().output.get_size().columns - 4))
+
     def _build_list_text(self) -> List[tuple[str, str]]:
         """Return formatted-text tokens for the option list."""
         tokens: List[tuple[str, str]] = []
         prev_cat = None
+        width = self._width() - 2
 
         for i, opt in enumerate(self._filtered):
             # Category header
             if opt.category and opt.category != prev_cat:
-                tokens.append(("class:select-category", f"  {opt.category}\n"))
+                tokens.append(
+                    (
+                        "class:select-category",
+                        fit(f"  {opt.category.upper()}", width) + "\n",
+                    )
+                )
                 prev_cat = opt.category
 
             is_focused = i == self._cursor
@@ -197,11 +209,17 @@ class SelectPopup(Generic[T]):
                 )
             )
             prefix = "❯ " if is_focused else ("● " if is_current else "  ")
-            label = opt.label
-            desc = f"  {opt.description}" if opt.description else ""
-            tokens.append((style, f"{prefix}{label}"))
-            if desc:
-                tokens.append(("class:hint-key", desc))
+            column = min(42, max(22, width // 2)) if width >= 54 else width
+            label = fit(prefix + opt.label, column)
+            tokens.append((style, label + " " * (column - get_cwidth(label))))
+            if width > column:
+                desc = fit("  " + opt.description, width - column)
+                tokens.append(
+                    (
+                        style if is_focused else "class:hint-label",
+                        desc + " " * (width - column - get_cwidth(desc)),
+                    )
+                )
             tokens.append(("", "\n"))
 
         if not self._filtered:
@@ -284,7 +302,9 @@ class SelectPopup(Generic[T]):
         # Layout: title bar + search + scrollable list + footer hint
         title_bar = Window(
             content=FormattedTextControl(
-                text=lambda: [("class:frame.label", f"  {self.title}  ")]
+                text=lambda: [
+                    ("class:frame.label", fit(f"  {self.title}", self._width() - 2))
+                ]
             ),
             height=1,
             style="class:frame.label",
@@ -298,24 +318,40 @@ class SelectPopup(Generic[T]):
         )
         list_win = Window(
             content=list_control,
-            height=Dimension(min=1, preferred=12, max=12),
+            height=Dimension(
+                min=1,
+                preferred=min(
+                    12,
+                    len(self._all_options)
+                    + len({o.category for o in self._all_options if o.category}),
+                ),
+                max=12,
+            ),
+            wrap_lines=False,
             scroll_offsets=None,  # type: ignore[arg-type]
         )
         hint_win = Window(
-            content=FormattedTextControl(
-                text=lambda: [
-                    ("class:hint-key", "  ↑↓"),
-                    ("class:hint-label", " navigate  "),
-                    ("class:hint-key", "Enter"),
-                    ("class:hint-label", " select  "),
-                    ("class:hint-key", "Esc"),
-                    ("class:hint-label", " cancel  "),
+            FormattedTextControl(
+                lambda: [
+                    (
+                        "class:hint-key",
+                        " ↑↓ Move  Enter Select  Esc Back"
+                        if self._width() >= 36
+                        else " Enter   Esc",
+                    ),
+                    (
+                        "class:hint-label",
+                        f"    {len(self._filtered)} results"
+                        if self._width() >= 54
+                        else "",
+                    ),
                 ]
             ),
             height=1,
         )
 
         dialog_body = Frame(
+            width=self._width,
             body=HSplit(
                 [
                     title_bar,

@@ -53,16 +53,9 @@ def ensure_config_scaffold(
     (target_dir / "logs").mkdir(exist_ok=True)
     (target_dir / "exports").mkdir(exist_ok=True)
 
-    persona_dir = target_dir / "persona"
-    if not persona_dir.exists():
-        canonical = Path("/home/azzar/agent_persona")
-        if canonical.exists():
-            try:
-                persona_dir.symlink_to(canonical, target_is_directory=True)
-            except OSError:
-                persona_dir.mkdir(exist_ok=True)
-        else:
-            persona_dir.mkdir(exist_ok=True)
+    from src.persona import seed_persona
+
+    seed_persona(target_dir / "persona")
 
     return config_path, tui_path
 
@@ -74,8 +67,16 @@ def load_frea_config(
     if custom_path:
         p = Path(custom_path)
     else:
-        cfg_path, _ = ensure_config_scaffold()
-        p = cfg_path
+        p = get_config_dir() / "config.json"
+        try:
+            if not p.exists():
+                ensure_config_scaffold()
+            elif not os.getenv("FREA_PERSONA_DIR"):
+                from src.persona import seed_persona
+
+                seed_persona(get_config_dir() / "persona")
+        except OSError:
+            pass
 
     if not p.exists():
         return dict(DEFAULT_CONFIG)

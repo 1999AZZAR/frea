@@ -45,7 +45,7 @@ class Theme:
     success: str = "#7fd88f"
     info: str = "#56b6c2"
     text: str = "#eeeeee"
-    text_muted: str = "#808080"
+    text_muted: str = "#b4b9cb"
     background: str = "#0a0a0a"
     background_panel: str = "#141414"
     background_element: str = "#1e1e1e"

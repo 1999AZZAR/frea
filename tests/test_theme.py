@@ -11,7 +11,7 @@ def test_opencode_theme_palette():
     assert theme.success == "#7fd88f"
     assert theme.info == "#56b6c2"
     assert theme.text == "#eeeeee"
-    assert theme.text_muted == "#808080"
+    assert theme.text_muted == "#b4b9cb"
 
 
 def test_render_block_logo():

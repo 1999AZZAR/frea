@@ -22,8 +22,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> CLIConfig:
     """Parse command line arguments into a CLIConfig object."""
     parser = argparse.ArgumentParser(
         prog="frea",
-        description="Frea · Native CLI agent for HeLa",
-        epilog="Use frea hela --help for runtime profiles and direct tools.",
+        description="Frea · CLI harness with HeLa tools",
+        epilog="Commands: frea persona, frea hela --help, frea agents --help.",
     )
     parser.add_argument(
         "-p",

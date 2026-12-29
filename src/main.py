@@ -77,6 +77,23 @@ def interactive_run(config: CLIConfig) -> int:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["agents"]:
+        from src.herdr import cli
+
+        return cli(sys.argv[2:])
+    if sys.argv[1:2] == ["persona"]:
+        from src.config import get_config_dir
+        from src.persona import persona_status, seed_persona
+
+        if len(sys.argv) != 2:
+            raise SystemExit("Usage: frea persona")
+        if not os.getenv("FREA_PERSONA_DIR"):
+            try:
+                seed_persona(get_config_dir() / "persona")
+            except OSError:
+                pass
+        print(persona_status())
+        return 0
     if sys.argv[1:2] == ["hela"]:
         from src.hela import cli
 

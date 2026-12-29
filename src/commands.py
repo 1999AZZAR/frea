@@ -33,6 +33,8 @@ class SessionState:
 
 HELP_TEXT = """Available commands:
   /help                 - Display this help message
+  /persona [reload]     - Show or reload Frea's local identity
+  /agents               - Herdr Core: templates, list, run, read, send, interrupt
   /hela                 - HeLa status, doctor, profiles, tools [filter], inspect NAME, run NAME JSON
   TUI keys              - Esc then Enter for newline, Ctrl+C to stop, PgUp/PgDn to scroll
   /new                  - Start a fresh conversation
