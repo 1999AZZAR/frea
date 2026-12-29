@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import threading
 from typing import Any, Dict, List, Optional
@@ -37,6 +38,22 @@ class MCPClient:
         """Launch MCP server subprocess and execute protocol handshake."""
         try:
             env = os.environ.copy()
+            if self.config.name == "hela-runtime":
+                env = {
+                    key: env[key]
+                    for key in (
+                        "HOME",
+                        "PATH",
+                        "LANG",
+                        "TMPDIR",
+                        "SystemRoot",
+                        "USERPROFILE",
+                        "XDG_CONFIG_HOME",
+                        "XDG_DATA_HOME",
+                        "XDG_CACHE_HOME",
+                    )
+                    if key in env
+                }
             if self.config.env:
                 env.update(self.config.env)
 
@@ -45,10 +62,12 @@ class MCPClient:
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 text=True,
                 bufsize=1,
                 env=env,
+                start_new_session=self.config.name == "hela-runtime"
+                and os.name == "posix",
             )
 
             # Send initialize handshake
@@ -87,17 +106,38 @@ class MCPClient:
         with self._lock:
             if not self.process or not self.process.stdin or not self.process.stdout:
                 return None
+            timer = None
+            if self.config.name == "hela-runtime":
+                timeout = 120 if payload["method"] == "tools/call" else 10
+                process = self.process
+
+                def abort():
+                    try:
+                        if os.name == "posix":
+                            os.killpg(process.pid, signal.SIGKILL)
+                        else:
+                            process.kill()
+                    except ProcessLookupError:
+                        pass
+
+                timer = threading.Timer(timeout, abort)
+                timer.daemon = True
+                timer.start()
             try:
                 line = json.dumps(payload) + "\n"
                 self.process.stdin.write(line)
                 self.process.stdin.flush()
 
-                resp_line = self.process.stdout.readline()
-                if not resp_line:
-                    return None
-                return json.loads(resp_line)
+                for line in self.process.stdout:
+                    response = json.loads(line)
+                    if response.get("id") == payload["id"] and "method" not in response:
+                        return response
+                return None
             except Exception:
                 return None
+            finally:
+                if timer:
+                    timer.cancel()
 
     def _send_notification(self, payload: Dict[str, Any]) -> None:
         with self._lock:
@@ -233,91 +273,45 @@ def load_mcp_servers(config: Dict[str, Any]) -> Dict[str, MCPClient]:
 
 
 def load_user_mcp_servers() -> Dict[str, MCPClient]:
-    """Scan ~/.config/frea/config.json, ~/.config/frea/mcp.json, and fallback to ~/.config/opencode/opencode.json."""
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    config_dir = Path(xdg) / "frea" if xdg else Path.home() / ".config" / "frea"
-
-    mcp_config = {}
-    config_file = config_dir / "config.json"
-    if config_file.exists():
-        try:
-            mcp_config.update(json.loads(config_file.read_text(encoding="utf-8")))
-        except Exception:
-            pass
-
-    mcp_file = config_dir / "mcp.json"
-    if mcp_file.exists():
-        try:
-            mcp_config.update(json.loads(mcp_file.read_text(encoding="utf-8")))
-        except Exception:
-            pass
-
-    # Fallback to opencode.json if neither defines mcp
-    if not (
-        mcp_config.get("mcp")
-        or mcp_config.get("mcpServers")
-        or mcp_config.get("mcp_servers")
-    ):
-        opencode_config = Path.home() / ".config" / "opencode" / "opencode.json"
-        if opencode_config.exists():
-            try:
-                opencode_data = json.loads(opencode_config.read_text(encoding="utf-8"))
-                if "mcp" in opencode_data:
-                    mcp_config["mcp"] = opencode_data["mcp"]
-            except Exception:
-                pass
-
-    return load_mcp_servers(mcp_config)
+    return load_mcp_servers({"mcp": get_all_mcp_servers_config()})
 
 
 def get_all_mcp_servers_config() -> Dict[str, Dict[str, Any]]:
-    """Retrieve full dictionary of configured MCP servers with enabled state."""
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    config_dir = Path(xdg) / "frea" if xdg else Path.home() / ".config" / "frea"
+    """Use the same server selection for startup, /status and the MCP picker."""
+    from src.config import get_config_dir
+    from src.hela import discover_hela
 
-    mcp_config: Dict[str, Any] = {}
-    mcp_file = config_dir / "mcp.json"
-    if mcp_file.exists():
+    def read(path):
         try:
-            mcp_config.update(json.loads(mcp_file.read_text(encoding="utf-8")))
-        except Exception:
-            pass
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if isinstance(data, dict):
+            for key in ("mcp", "mcpServers", "mcp_servers"):
+                entries = data.get(key)
+                if isinstance(entries, dict) and entries:
+                    return {
+                        k: dict(v, enabled=v.get("enabled", True) is not False)
+                        for k, v in entries.items()
+                        if isinstance(v, dict)
+                    }
+        return {}
 
-    if not mcp_config:
-        config_file = config_dir / "config.json"
-        if config_file.exists():
-            try:
-                mcp_config.update(json.loads(config_file.read_text(encoding="utf-8")))
-            except Exception:
-                pass
-
-    if not (
-        mcp_config.get("mcp")
-        or mcp_config.get("mcpServers")
-        or mcp_config.get("mcp_servers")
-    ):
-        opencode_config = Path.home() / ".config" / "opencode" / "opencode.json"
-        if opencode_config.exists():
-            try:
-                opencode_data = json.loads(opencode_config.read_text(encoding="utf-8"))
-                if "mcp" in opencode_data:
-                    mcp_config["mcp"] = opencode_data["mcp"]
-            except Exception:
-                pass
-
-    servers: Dict[str, Any] = (
-        mcp_config.get("mcp")
-        or mcp_config.get("mcpServers")
-        or mcp_config.get("mcp_servers")
-        or {}
-    )
-    result = {}
-    for name, spec in servers.items():
-        if isinstance(spec, dict):
-            s = dict(spec)
-            s["enabled"] = s.get("enabled", True) is not False
-            result[name] = s
-    return result
+    directory = get_config_dir()
+    servers = read(directory / "config.json")
+    servers.update(read(directory / "mcp.json"))
+    if not servers:
+        servers = read(Path.home() / ".config/opencode/opencode.json")
+    if os.getenv("FREA_HELA_PREFIX") == "off":
+        servers.pop("hela-runtime", None)
+        return servers
+    if not any(name == "hela" or name.startswith("hela-") for name in servers):
+        runtime = discover_hela()
+        if runtime:
+            runtime["auto"] = True
+            runtime["enabled"] = not (directory / "hela.disabled").exists()
+            servers["hela-runtime"] = runtime
+    return servers
 
 
 def toggle_mcp_server(server_name: str) -> bool:
@@ -329,6 +323,14 @@ def toggle_mcp_server(server_name: str) -> bool:
     config_dir = Path(xdg) / "frea" if xdg else Path.home() / ".config" / "frea"
     config_dir.mkdir(parents=True, exist_ok=True)
 
+    specs = get_all_mcp_servers_config()
+    if server_name == "hela-runtime" and specs.get(server_name, {}).get("auto"):
+        flag = config_dir / "hela.disabled"
+        if flag.exists():
+            flag.unlink()
+            return True
+        flag.touch(mode=0o600)
+        return False
     mcp_file = config_dir / "mcp.json"
     mcp_data: Dict[str, Any] = {}
     if mcp_file.exists():
@@ -339,11 +341,16 @@ def toggle_mcp_server(server_name: str) -> bool:
 
     if not mcp_data.get("mcp"):
         # Copy from all discovered config
-        all_specs = get_all_mcp_servers_config()
-        mcp_data["mcp"] = all_specs
+        mcp_data["mcp"] = {
+            name: spec for name, spec in specs.items() if not spec.get("auto")
+        }
 
     servers = mcp_data.setdefault("mcp", {})
-    spec = servers.setdefault(server_name, {"type": "local", "enabled": True})
+    if server_name not in servers:
+        servers[server_name] = get_all_mcp_servers_config().get(
+            server_name, {"type": "local", "enabled": True}
+        )
+    spec = servers[server_name]
     current_enabled = spec.get("enabled", True) is not False
     new_enabled = not current_enabled
     spec["enabled"] = new_enabled

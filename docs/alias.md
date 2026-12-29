@@ -1,32 +1,11 @@
-To make the code callable using the command `frea` from your bash terminal, you can create an alias for it in your bash profile configuration. Here's how you can do it:
+# Run Frea from a project
 
-1. open the `frea` file from `src/` folder.
+From the Frea checkout, add the launcher directory to the current Bash session.
 
-2. edit that file, edit the part to the main.py path it self.
+```bash
+export PATH="$PWD/src:$PATH"
+frea --help
+frea hela profiles
+```
 
-3. Open your bash profile file using a text editor. This file is typically named `.bashrc` or `.bash_profile` and is located in your home directory.
-
-4. Add the following line to the file:
-
-    ```bash
-    alias frea="/path/to/frea"
-    ```
-
-    Replace `/path/to/frea` with the full path to the script you created earlier eg. `downloads/src/frea`.
-
-5. Save the file and close the text editor.
-
-6. Now, to apply the changes, either restart your terminal or run the following command:
-
-    ```bash
-    source ~/.bashrc
-    ```
-
-    or
-
-    ```bash
-    source ~/.bash_profile
-    ```
-
-    This will reload your bash profile, and you should now be able to use the `frea` command to execute the script.
-    When you type `frea` in your terminal, it will execute the script `frea`, which performs the actions you described.
+To keep this setting, use the absolute path to Frea's src directory in your shell profile. The launcher uses the checkout's virtual environment and preserves the working directory. HeLa keeps the workspace configured by its installer. Run `frea hela status` to compare both locations before editing files.

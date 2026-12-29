@@ -730,7 +730,7 @@ class McpPopup:
             return [
                 (
                     "class:hint-label",
-                    "  No MCP servers configured in ~/.config/frea/mcp.json\n",
+                    "  No local MCP servers found. HeLa setup: https://hela.my.id/\n",
                 )
             ]
 

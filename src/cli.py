@@ -11,6 +11,7 @@ class CLIConfig:
     model: Optional[str] = None
     yes: bool = False
     config_path: Optional[str] = None
+    hela_profile: Optional[str] = None
 
     @property
     def is_interactive(self) -> bool:
@@ -21,7 +22,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> CLIConfig:
     """Parse command line arguments into a CLIConfig object."""
     parser = argparse.ArgumentParser(
         prog="frea",
-        description="Frea: Terminal-Native AI Coding Agent Harness",
+        description="Frea · Native CLI agent for HeLa",
+        epilog="Use frea hela --help for runtime profiles and direct tools.",
     )
     parser.add_argument(
         "-p",
@@ -54,10 +56,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> CLIConfig:
         default=None,
     )
 
+    parser.add_argument(
+        "--hela-profile", help="Require the named managed HeLa runtime profile"
+    )
     args = parser.parse_args(argv)
     return CLIConfig(
         prompt=args.prompt,
         model=args.model,
         yes=args.yes,
         config_path=args.config_path,
+        hela_profile=args.hela_profile,
     )

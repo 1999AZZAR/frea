@@ -1,6 +1,8 @@
 """Tool execution dispatcher, schema registry, and safety guardrails for Frea."""
 
 from dataclasses import dataclass
+import hashlib
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from src.tools import (
@@ -79,6 +81,13 @@ class ToolRegistry:
                 if not t_name:
                     continue
                 full_name = f"{server_name}_{t_name}"
+                if server_name == "hela-runtime":
+                    # Preserve the original RPC method in make_caller below.
+                    alias = re.sub(r"[^a-zA-Z0-9_-]", "_", full_name)
+                    if len(alias) > 64 or alias in self._tools:
+                        suffix = hashlib.sha256(full_name.encode()).hexdigest()[:10]
+                        alias = f"{alias[:53]}_{suffix}"
+                    full_name = alias
                 desc = t.get("description", f"MCP tool from {server_name}")
                 params = t.get("inputSchema") or {"type": "object", "properties": {}}
 

@@ -33,6 +33,7 @@ class SessionState:
 
 HELP_TEXT = """Available commands:
   /help                 - Display this help message
+  /hela                 - HeLa status, doctor, profiles, tools [filter], inspect NAME, run NAME JSON
   TUI keys              - Esc then Enter for newline, Ctrl+C to stop, PgUp/PgDn to scroll
   /new                  - Start a fresh conversation
   /connect, /agent      - Choose Codex, Gemini CLI or Frea (TUI)
@@ -89,13 +90,19 @@ def handle_slash_command(user_input: str, session: SessionState) -> CommandResul
         except Exception:
             pass
 
+        local = [
+            name for name in session.tool_names if not name.startswith("hela-runtime_")
+        ]
+        hela_count = len(session.tool_names) - len(local)
         status_lines = [
             f"Model: {session.current_model}",
             f"Provider: {session.current_provider}",
             f"History: {len(session.history)} messages ({turns} turns)",
-            f"Tools: {len(session.tool_names)} registered ({', '.join(session.tool_names)})",
+            f"Tools: {len(session.tool_names)} registered ({', '.join(local)})",
         ]
 
+        if hela_count:
+            status_lines.append(f"HeLa: {hela_count} tools · /hela tools to browse")
         if mcp_servers:
             status_lines.append(f"MCP Servers ({len(mcp_servers)}):")
             for name, status in mcp_servers:
@@ -127,9 +134,7 @@ def handle_slash_command(user_input: str, session: SessionState) -> CommandResul
 
             lines = [f"MCP Servers ({len(specs)}):"]
             for name, spec in specs.items():
-                status_text = (
-                    "Connected" if spec.get("enabled", True) else "Disabled"
-                )
+                status_text = "Connected" if spec.get("enabled", True) else "Disabled"
                 lines.append(f"  • {name} [{status_text}]")
 
             return CommandResult(handled=True, output="\n".join(lines))

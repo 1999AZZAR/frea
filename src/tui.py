@@ -24,6 +24,7 @@ class SlashCommandCompleter(Completer):
     """Autocompleter for interactive slash commands."""
 
     COMMANDS = [
+        ("/hela", "HeLa workspace, profiles and tools"),
         ("/connect", "Connect Codex or Gemini CLI"),
         ("/agent", "Choose agent"),
         ("/disconnect", "Return to Frea"),
@@ -86,6 +87,7 @@ class OpenCodeTUI:
         for key in ("animation_fps", "stream_interval_ms"):
             if not isinstance(config.get(key), int):
                 config.pop(key, None)
+        self.hela_running = False
         self.local_running = False
         self.motion = config.get("motion", "normal")
         self.fps = max(1, min(15, config.get("animation_fps", 8)))
@@ -487,11 +489,88 @@ class OpenCodeTUI:
             self.app.create_background_task(self.dispatch(text))
         return True
 
+    async def hela_command(self, arg):
+        from src.hela import catalog, report, parse_call
+        from src.popup import SelectOption, SelectPopup
+
+        if self.remote:
+            self.notify("HeLa", "Switch to the native agent with /agent frea")
+            return
+        executor = self.agent_loop.executor
+        registry = executor.registry
+        action, _, query = arg.partition(" ")
+        if action == "tools":
+            options = [
+                SelectOption(
+                    name,
+                    name,
+                    tool.description.splitlines()[0][:80] if tool.description else "",
+                )
+                for name, tool in sorted(catalog(registry, query).items())
+            ]
+            if options:
+                selected = await self.show_dialog(
+                    SelectPopup(
+                        title="HeLa · inspect tool",
+                        options=options,
+                        placeholder="Search tools…",
+                    )
+                )
+                if selected:
+                    if not self.input_buffer.text:
+                        template = f"/hela run {selected} {{}}"
+                        self.input_buffer.document = Document(
+                            template, len(template) - 1
+                        )
+                    self.notify(
+                        selected,
+                        report(registry, "inspect", selected)
+                        + "\n/hela run "
+                        + selected
+                        + " {}",
+                    )
+                return
+        if action in ("run", "doctor"):
+            from src.hela import doctor_target, doctor_result
+
+            if action == "doctor":
+                summary, name = doctor_target(registry)
+                self.notify("HeLa", summary)
+                args = {}
+            else:
+                name, args = parse_call(registry, query)
+            if not await self.approve(name, args):
+                self.notify("HeLa", "Call declined")
+                return
+            from src.executor import ToolExecutor
+
+            once = ToolExecutor(
+                registry, confirm_fn=lambda n, a: n == name and a == args
+            )
+            self.notify("HeLa", "Running " + name)
+            self.hela_running = True
+            try:
+                result = await asyncio.to_thread(once.execute, name, args)
+            finally:
+                self.hela_running = False
+            self.add_card(
+                "note" if result.success else "error",
+                name,
+                doctor_result(result)
+                if action == "doctor"
+                else str(result.output if result.success else result.error),
+            )
+            return
+        self.notify("HeLa", report(registry, action or "status", query))
+
     async def _handle_slash_command(self, text: str) -> None:
         parts = text.split(maxsplit=1)
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
 
+        if cmd == "/hela":
+            await self.hela_command(arg)
+            return
         if cmd in ("/connect", "/agent", "/disconnect", "/new", "/resume"):
             await self.connection(cmd, arg)
             return
@@ -1009,6 +1088,12 @@ class OpenCodeTUI:
         @kb.add("c-c", filter=_not_dialog)
         def _cancel(event: Any) -> None:
             if self.is_running:
+                if self.hela_running:
+                    self.notify(
+                        "HeLa",
+                        "Call already sent. Waiting for the runtime to finish or time out.",
+                    )
+                    return
                 if not self.local_running:
                     if self.active:
                         self.active.cancel()
@@ -1073,6 +1158,12 @@ class OpenCodeTUI:
 
         def get_left_status() -> List[Tuple[str, str]]:
             width = self.app.output.get_size().columns
+            if self.repl.hela_count and not self.remote:
+                state = "working" if self.is_running else "idle"
+                label = f" HeLa · {self.repl.hela_count} tools · {state}"
+                if width >= 80:
+                    label += " · " + self.session.current_model
+                return [("bold", label)]
             if width < 80 or self.remote:
                 label = self.session.current_provider
                 state = "working" if self.is_running else "idle"
@@ -1199,6 +1290,9 @@ class OpenCodeREPL:
     def update_tools(self):
         registry = getattr(getattr(self.agent_loop, "executor", None), "registry", None)
         self.session.tool_names = list(getattr(registry, "_tools", {}))
+        self.hela_count = sum(
+            n.startswith("hela-runtime_") for n in self.session.tool_names
+        )
 
     @staticmethod
     def _provider_name(provider):
@@ -1293,6 +1387,16 @@ class OpenCodeREPL:
             cmd = parts[0].lower()
             arg = parts[1].strip() if len(parts) > 1 else ""
 
+            if cmd == "/hela" and self.agent_loop:
+                from src.hela import report
+
+                action, _, query = arg.partition(" ")
+                try:
+                    return False, report(
+                        self.agent_loop.executor.registry, action or "status", query
+                    )
+                except ValueError as exc:
+                    return False, str(exc)
             # /model with no arg → interactive popup picker
             if cmd == "/model" and not arg and sys.stdin.isatty():
                 from src.popup import model_select_popup

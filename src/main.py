@@ -1,6 +1,7 @@
 """Modernized entrypoint for Frea CLI and interactive TUI harness."""
 
 # ruff: noqa: E402
+import os
 import sys
 from pathlib import Path
 
@@ -21,6 +22,26 @@ from src.runner import run_cli
 from src.tui import InteractiveREPL
 
 
+def make_executor(config, auto_approve):
+    if config.hela_profile:
+        from src.mcp import get_all_mcp_servers_config
+
+        os.environ["FREA_HELA_PROFILE"] = config.hela_profile
+        spec = get_all_mcp_servers_config().get("hela-runtime", {})
+        if not spec.get("enabled") or spec.get("profile") != config.hela_profile:
+            raise SystemExit("HeLa profile unavailable. Run frea hela profiles.")
+    executor = ToolExecutor(auto_approve=auto_approve)
+    if config.hela_profile:
+        from src.hela import report
+
+        try:
+            report(executor.registry)
+        except ValueError as exc:
+            executor.registry.stop_all_mcp()
+            raise SystemExit(str(exc)) from exc
+    return executor
+
+
 def headless_run(config: CLIConfig) -> int:
     frea_cfg = load_frea_config(config.config_path)
     model_name = config.model or frea_cfg.get("model") or "kilo-auto/free"
@@ -28,9 +49,12 @@ def headless_run(config: CLIConfig) -> int:
 
     provider = get_provider(model_name)
 
-    executor = ToolExecutor(auto_approve=auto_approve)
+    executor = make_executor(config, auto_approve)
     agent = AgentLoop(provider=provider, executor=executor)
-    result = agent.run(config.prompt)
+    try:
+        result = agent.run(config.prompt)
+    finally:
+        executor.registry.stop_all_mcp()
     print(result.final_answer)
     return 0 if result.success else 1
 
@@ -42,14 +66,21 @@ def interactive_run(config: CLIConfig) -> int:
 
     provider = get_provider(model_name)
 
-    executor = ToolExecutor(auto_approve=auto_approve)
+    executor = make_executor(config, auto_approve)
     agent = AgentLoop(provider=provider, executor=executor)
     session = SessionState(current_model=model_name)
     repl = InteractiveREPL(agent_loop=agent, session=session)
-    return repl.run_repl()
+    try:
+        return repl.run_repl()
+    finally:
+        executor.registry.stop_all_mcp()
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["hela"]:
+        from src.hela import cli
+
+        return cli(sys.argv[2:])
     return run_cli(
         interactive_handler=interactive_run,
         headless_handler=headless_run,
