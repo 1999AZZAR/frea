@@ -1,5 +1,7 @@
 # Audit Frea • TUI, pengalaman pengguna dan koneksi agen
 
+> Catatan riset historis. Beberapa temuan dan usulan di bawah ini sudah diterapkan. Untuk penggunaan saat ini, lihat [panduan terminal](terminal.md).
+
 ## Audit ulang antarmuka terminal
 
 Pengujian menggunakan output ANSI dari proses Frea dalam pseudo-terminal, lalu dirender dengan xterm.js dalam mode warna 24-bit. Profil minimal mencatat 87 alat HeLa pada saat pengujian. Jumlah ini dapat berubah sesuai instalasi.
