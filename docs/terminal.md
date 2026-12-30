@@ -62,3 +62,42 @@ Use `/usage`, `/agents status`, `/agents history`, `/agents jobs` and `/agents r
 ## Command output limits
 
 Foreground shell tools keep the first 32 KiB of each output stream. Background jobs keep the latest 32 KiB of combined output and mark earlier output as truncated. Frea retains the 64 most recently finished jobs in memory. Running jobs stay available until they finish. Redirect output to a file when you need the full log.
+
+## Native agent workspaces
+
+Use `/harness` to check what's on PATH. Choose a missing CLI to review and confirm a global npm installation, or choose an installed CLI to open its sign-in flow. Install Node.js and npm first if using this installer. You can also install a vendor's CLI yourself. Frea detects changes on PATH each time the menu opens.
+
+| Name | npm package | Sign-in flow |
+|---|---|---|
+| opencode | opencode-ai | opencode auth login |
+| claude | @anthropic-ai/claude-code | claude auth login |
+| codex | @openai/codex | codex login |
+| gemini | @google/gemini-cli | Gemini's first-run account chooser |
+
+For example, run these commands from a terminal to install and open OpenCode. Skip installation if the CLI is already available.
+
+```sh
+frea harness install opencode
+frea harness login opencode
+frea spawn opencode
+```
+
+Each CLI owns its credentials, approvals, billing and conversation. Complete login in the vendor interface. Frea does not send its chat history or persona to these panes. Native CLIs can access your workspace and environment. Frea's Ask and YOLO settings do not control them. Use `/coordinate` with configured HC templates for model-directed delegation.
+
+### Tiling and returning
+
+Install [Herdr Core](https://github.com/herdrdev/herdr-core) and [tmux](https://github.com/tmux/tmux/wiki/Installing) on PATH. A single `/spawn` uses HC when available and otherwise runs directly until the CLI exits. Split view uses a separate tmux server displaying interactive HC terminals. No HC templates are required.
+
+Type `/split`, select each pane in order, then choose **Open split**. You can repeat a choice. The available space in your terminal limits how many panes fit.
+
+| In Frea | From your shell |
+|---|---|
+| `/spawn claude` | `frea spawn claude` |
+| `/split codex shell` | `frea split codex shell` |
+| `/split codex codex shell` | `frea split codex codex shell` |
+| `/split shell shell` | `frea split shell shell` |
+| `/split t1 t2` | `frea split t1 t2` |
+
+Click a pane or press Ctrl+B followed by an arrow to focus it. Ctrl+B then z toggles zoom. Ctrl+B then d closes the tiled view and returns to Frea. In a single HC view, use Ctrl+\ to detach. Inside another tmux session, send Ctrl+B twice to reach the inner prefix.
+
+Detached programs can continue working and spending quota while HC stays alive. Run `hc ls` in your shell to check live addresses, including after a partial launch failure. Reopen one with `/spawn t1`, or mix existing addresses and new panes with `/split t1 shell`. Exit programs normally to finish them. Use `hc kill t1` only when you intend to terminate that program.

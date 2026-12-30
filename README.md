@@ -25,6 +25,19 @@ Inside Frea, open `/connect` to select a provider and `/status` to verify the ac
 
 The PATH change lasts for this shell. To keep it, add the absolute path of the checkout’s `src` directory to PATH in your shell profile. Run `frea --ask` from the project you want to work on. The launcher uses Frea’s virtual environment and preserves your working directory. Local tools and workers can access files with your OS permissions.
 
+## Native agents and split terminals
+
+Open `/harness` in Frea to install or sign in to OpenCode, Claude Code, Codex or Gemini CLI. Use `/spawn` for one terminal or `/split` to build a tiled view. These commands also work directly from your shell without a Frea model key.
+
+```bash
+frea harness
+frea spawn codex
+frea split opencode claude shell
+frea split shell shell
+```
+
+Split view needs Herdr Core and tmux. Press **Ctrl+B**, then **D** to detach. [Installation, login and resuming panes](docs/terminal.md#native-agent-workspaces)
+
 ## Choose a workflow
 
 | Goal | In the terminal UI |

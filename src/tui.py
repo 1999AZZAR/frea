@@ -30,6 +30,9 @@ class SlashCommandCompleter(Completer):
         ("/sessions", "Open saved conversations for this project"),
         ("/persona", "View or reload the Frea persona"),
         ("/coordinate", "Dispatch a task via HC · optional @template"),
+        ("/harness", "Install a CLI or sign in"),
+        ("/spawn", "Open a native agent or terminal"),
+        ("/split", "Tile agents and terminals"),
         ("/agents", "Browse project agents"),
         ("/agents status", "Show coordinator routes, limits and workers"),
         ("/agents route", "Preview a task route without starting a worker"),
@@ -787,11 +790,89 @@ class OpenCodeTUI:
         executor.set_mode(target)
         self.notify("Native permissions · " + target.upper(), executor.mode_description)
 
+    async def open_workspace(self, cmd, arg):
+        from prompt_toolkit.application import run_in_terminal
+        from src import workspace
+        from src.popup import ConfirmPopup, SelectOption, SelectPopup
+
+        args = arg.split()
+        if cmd == "/harness" and not args:
+            options = [SelectOption("Status", "list", "Installed CLIs, HC and tmux")]
+            for name in workspace.HARNESSES:
+                installed = workspace.shutil.which(name)
+                action = "login" if installed else "install"
+                options.append(
+                    SelectOption(
+                        name,
+                        f"{action} {name}",
+                        "Sign in using the native CLI"
+                        if installed
+                        else "Install with npm",
+                    )
+                )
+            selected = await self.show_dialog(
+                SelectPopup(title="Agent harnesses", options=options)
+            )
+            if not selected:
+                return
+            args = selected.split()
+        if cmd == "/harness":
+            if args == ["list"]:
+                self.notify("Agent harnesses", workspace.inventory())
+                return
+            if len(args) != 2:
+                raise ValueError(workspace.HELP)
+            argv = workspace.setup_command(*args)
+            if args[0] == "install":
+                popup = ConfirmPopup("Install global npm package?", " ".join(argv))
+                popup._focus_yes = False
+                if not await self.show_dialog(popup):
+                    return
+        elif not args:
+            while True:
+                options = [SelectOption("Terminal", "shell", "Interactive shell")]
+                for name in workspace.HARNESSES:
+                    if workspace.shutil.which(name):
+                        options.append(SelectOption(name, name, "Open native CLI"))
+                if len(args) >= 2:
+                    options.insert(
+                        0, SelectOption("Open split", "open", " + ".join(args))
+                    )
+                title = (
+                    "Open terminal"
+                    if cmd == "/spawn"
+                    else "Add pane · " + (" + ".join(args) or "Choose first")
+                )
+                choice = await self.show_dialog(
+                    SelectPopup(title=title, options=options)
+                )
+                if not choice:
+                    return
+                if choice == "open":
+                    break
+                args.append(choice)
+                if cmd == "/spawn":
+                    break
+        code = await run_in_terminal(
+            lambda: workspace.execute(cmd[1:], args), in_executor=True
+        )
+        if code:
+            raise ValueError(f"{cmd} exited with status {code}")
+        self.notify(
+            "Back in Frea",
+            "Use hc ls to find detached terminals."
+            if cmd != "/harness"
+            else workspace.inventory(),
+        )
+
     async def _handle_slash_command(self, text: str) -> None:
         parts = text.split(maxsplit=1)
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
 
+        if cmd in ("/spawn", "/split", "/harness"):
+            await self.open_workspace(cmd, arg)
+            return
         if cmd == "/coordinate":
             if self.remote:
                 raise ValueError("Return with /agent frea before coordinating.")

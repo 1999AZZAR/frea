@@ -41,6 +41,9 @@ HELP_TEXT = """Available commands:
   /usage                - Show reported native token usage and cost
   /persona [reload]     - Show or reload Frea's local identity
   /coordinate TASK      - Send a task to HC first, optionally using @TEMPLATE
+  /harness              - List, install or sign into an external CLI
+  /spawn NAME           - Open an agent CLI or shell
+  /split NAME NAME ...  - Tile agents and shells with HC and tmux
   /agents               - Herdr Core · status, route TASK, history, jobs and worker controls
   /hela                 - HeLa status, doctor, profiles, tools [filter], inspect NAME, run NAME JSON
   TUI keys              - Esc then Enter for newline, Ctrl+C to stop, PgUp/PgDn to scroll
