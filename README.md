@@ -6,6 +6,67 @@
 
 Frea coordinates models, tools, and agents through a unified persona. Your chosen provider runs the model, HeLa supplies MCP tools, and optional Herdr Core (`hc`) manages sub-agent terminals. Local tools run with your OS permissions.
 
+## Coordinate a task
+
+Frea discovers Herdr Core and its installed templates at startup. It asks the native model to delegate specialist work through HC and to handle conversation and HeLa tools directly. Ordinary prompts still follow the model’s judgment. For a guaranteed HC attempt, use **/coordinate**. It sends the task to a worker first and passes the report to your model for synthesis. If the worker is unavailable or you decline, the explicit command stops.
+
+```text
+/agents status
+/agents route Review the current diff
+/coordinate Review the current diff
+/coordinate @reviewer Check the error paths in src/tui.py
+/agents jobs
+/agents history
+```
+
+The route preview does not launch anything. **/agents status** distinguishes detected CLI binaries from usable template names. Authentication and status reporting belong to each harness. **/agents jobs** lists project terminals. **/agents history** shows the last 30 delegation outcomes in this conversation. The model can call `agent_status` for worker states without reading transcripts. For a background job that you manage directly, use `/agents run TEMPLATE TASK`.
+
+### Configure routing
+
+Add a `coordinator` section to `~/.config/frea/config.json`. Replace the example template names with your own.
+
+```json
+{
+  "coordinator": {
+    "templates": ["codex", "claude", "gemini", "reviewer"],
+    "routes": {
+      "coder": ["codex"],
+      "reviewer": ["claude", "reviewer"],
+      "researcher": ["gemini"],
+      "tester": ["codex"]
+    },
+    "max_agents": 3,
+    "turn_tokens": 0,
+    "reuse": true
+  }
+}
+```
+
+Routes prefer the first available matching template, then the role name. The defaults prefer Codex or OpenCode for coding, Claude for review, Gemini for research, and a tester template for testing. An ambiguous explicit request needs `@TEMPLATE` when several templates are available. Missing HC or an empty catalog leaves ordinary local tools available. Frea will not resubmit a task after uncertain delivery.
+
+`max_agents` limits each turn to 1–3 child tasks including parallel batches. A positive `turn_tokens` stops further tool calls when measured native usage reaches the threshold or the provider omits usage. This is a checkpoint after each response. A single response can exceed it, and child quotas are separate. Zero disables it.
+
+Frea can reuse an idle worker from the same project, template and conversation. A reused worker retains context, and its recent terminal output can be returned to the native provider. Starting a new conversation clears these associations. Herdr terminals can continue running independently. Set `reuse` to false for fresh workers.
+
+## Choose how much Frea can do on its own
+
+Start in a trusted directory. Use **/mode** to pick a policy, or pass a startup flag. Discovery uses Ask by default. Providing a trusted list with the `--templates` flag selects Coordinator unless overridden by a mode flag or configured auto-approval.
+
+| Flag | Native model requests |
+|---|---|
+| `--ask` | Ask before sensitive tools and delegation, overriding config |
+| `--coordinator` | Automatically approve enabled Herdr tasks. Keep native shell, writes and MCP calls subject to approval |
+| `--yolo` (also `-y` or `--yes`) | Automatically approve all native tool requests, including shell commands, file changes, MCP and enabled delegation |
+
+```sh
+src/frea --coordinator --templates reviewer,researcher
+src/frea --yolo --templates reviewer,tester -p "Review the diff and check test coverage in parallel"
+```
+
+**/yolo on** asks once before switching. **/yolo off** or **/mode ask** restores normal approvals immediately. The footer shows elevated modes. Changes last across chats and model switches until you change mode or exit. They do not rewrite config. External CLI permissions and direct **/hela** and **/agents** commands keep their own confirmation rules.
+
+`--templates` overrides `FREA_HC_TEMPLATES`. Use your own installed template names. A child runs with its own permissions and can modify files or spend quota even in Coordinator mode. With two or more enabled templates, Frea can call `delegate_team` for independent tasks. Use separate files or read-only tasks because children share the workspace. One batch approval in Ask covers all listed jobs. Partial failures preserve completed reports. Inspect **/agents list** before retrying.
+
 ## Inside the terminal
 
 - **/agents** refreshes project terminal status every three seconds while open. Filter by name or status, then select a terminal to inspect its output. With delegation enabled, Frea suggests a matching role for common English and Indonesian review, research, coding and testing requests. The model decides whether to delegate. Existing approvals still apply.
@@ -35,9 +96,9 @@ In the TUI, open **/agents** to search project terminals and installed templates
 
 ### Let Frea choose sub-agents
 
-Run `FREA_HC_TEMPLATES=reviewer,researcher src/frea` with your own installed template names. This enables the native model's `delegate_agent` tool. By default the list is empty. Frea skips this tool inside an HC terminal to avoid recursive delegation.
+Run `FREA_HC_TEMPLATES=reviewer,researcher src/frea` with your own installed template names. This enables the native model's `delegate_agent` tool. Without an explicit list Frea discovers valid installed HC templates. Precedence is `--templates`, then the environment, then config. An empty list disables model delegation. Frea skips this tool inside an HC terminal to avoid recursive delegation.
 
-The model chooses a template and drafts a task. Review it before approving. Existing auto-approval settings also apply here. Each approved task can run tools and consume a separate model quota. Its report (last 12,000 characters) goes back to your model provider for synthesis. Use only trusted templates. Frea allows up to three sequential delegations per user turn and closes delegation for that turn on rejection or failure. HC checks in after 45 seconds. A timeout or cancelling Frea can leave work running. Check `/agents list` and use `/agents interrupt t1` if needed.
+The model chooses a template and drafts a task. Review it before approving. Existing auto-approval settings also apply here. Each approved task can run tools and consume a separate model quota. Its report (last 12,000 characters) goes back to your model provider for synthesis. Use only trusted templates. Frea allows up to three child tasks per user turn, sequentially or in parallel, and closes delegation for that turn on rejection or failure. HC checks in after 45 seconds. A timeout or cancelling Frea can leave work running. Check `/agents list` and use `/agents interrupt t1` if needed.
 
 ## Quick start
 
@@ -132,7 +193,7 @@ python src/main.py --help
 python src/main.py -m gpt-4o -p "Explain this repository"
 ```
 
-Avoid --yes unless you intend to approve all local tool requests.
+Use --yolo or --yes only when you intend to approve all native tool requests.
 
 ## Development
 

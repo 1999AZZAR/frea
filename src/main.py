@@ -22,7 +22,14 @@ from src.runner import run_cli
 from src.tui import InteractiveREPL
 
 
-def make_executor(config, auto_approve):
+def make_executor(config, auto_approve, settings=None):
+    from src.herdr import Coordinator
+    from src.executor import ToolRegistry
+
+    try:
+        coordinator = Coordinator(settings, config.templates)
+    except ValueError as exc:
+        raise SystemExit(f"Invalid coordinator configuration: {exc}") from exc
     if config.hela_profile:
         from src.mcp import get_all_mcp_servers_config
 
@@ -30,7 +37,25 @@ def make_executor(config, auto_approve):
         spec = get_all_mcp_servers_config().get("hela-runtime", {})
         if not spec.get("enabled") or spec.get("profile") != config.hela_profile:
             raise SystemExit("HeLa profile unavailable. Run frea hela profiles.")
-    executor = ToolExecutor(auto_approve=auto_approve)
+    registry = ToolRegistry.with_defaults(coordinator=coordinator)
+    executor = ToolExecutor(registry, auto_approve=auto_approve is True)
+    if config.mode:
+        executor.set_mode(config.mode)
+    elif not auto_approve and coordinator.templates and config.templates is not None:
+        executor.set_mode("coordinator")
+    if not coordinator.templates and (
+        config.mode == "coordinator"
+        or coordinator.explicit
+        or coordinator.reason == "HC template discovery failed"
+    ):
+        print(f"Frea · {coordinator.reason}. Using local tools.", file=sys.stderr)
+        if executor.mode == "coordinator":
+            executor.set_mode("ask")
+    if executor.mode != "ask":
+        print(
+            f"Frea · {executor.mode.upper()} · {executor.mode_description}",
+            file=sys.stderr,
+        )
     if config.hela_profile:
         from src.hela import report
 
@@ -49,7 +74,7 @@ def headless_run(config: CLIConfig) -> int:
 
     provider = get_provider(model_name)
 
-    executor = make_executor(config, auto_approve)
+    executor = make_executor(config, auto_approve, frea_cfg.get("coordinator"))
     agent = AgentLoop(provider=provider, executor=executor)
     try:
         result = agent.run(config.prompt)
@@ -66,7 +91,7 @@ def interactive_run(config: CLIConfig) -> int:
 
     provider = get_provider(model_name)
 
-    executor = make_executor(config, auto_approve)
+    executor = make_executor(config, auto_approve, frea_cfg.get("coordinator"))
     agent = AgentLoop(provider=provider, executor=executor)
     session = SessionState(current_model=model_name)
     repl = InteractiveREPL(agent_loop=agent, session=session)

@@ -22,11 +22,18 @@ class SlashCommandCompleter(Completer):
     """Autocompleter for interactive slash commands."""
 
     COMMANDS = [
+        ("/mode", "Choose Ask, Coordinator or YOLO"),
+        ("/yolo", "Enable native auto-approval · /yolo off to stop"),
         ("/usage", "Native token usage and reported cost"),
         ("/save", "Save a named local conversation"),
         ("/sessions", "Open saved conversations for this project"),
         ("/persona", "View or reload the Frea persona"),
-        ("/agents", "Manage project sub-agents with Herdr Core"),
+        ("/coordinate", "Dispatch a task via HC · optional @template"),
+        ("/agents", "Browse project agents"),
+        ("/agents status", "Show coordinator routes, limits and workers"),
+        ("/agents route", "Preview a task route without starting a worker"),
+        ("/agents history", "Show recent delegation outcomes"),
+        ("/agents jobs", "List project background agents"),
         ("/hela", "HeLa workspace, profiles and tools"),
         ("/connect", "Choose a model provider or external CLI"),
         ("/agent", "Choose agent"),
@@ -605,7 +612,15 @@ class OpenCodeTUI:
             for name, desc in sorted(templates.items()):
                 if not name or name.startswith("-") or any(c.isspace() for c in name):
                     continue
-                mode = "Auto allowed" if name in self.repl.delegated else "Manual"
+                mode = (
+                    (
+                        "Ask"
+                        if self.agent_loop.executor.mode == "ask"
+                        else "Auto allowed"
+                    )
+                    if name in self.repl.delegated
+                    else "Manual"
+                )
                 options.append(
                     SelectOption(
                         name,
@@ -704,11 +719,79 @@ class OpenCodeTUI:
             self.add_card(msg["role"], msg["role"], msg["content"])
         self.session.last_response = history[-1]["content"]
 
+    async def mode_command(self, command, arg):
+        from src.popup import ConfirmPopup, SelectOption, SelectPopup
+
+        if self.remote:
+            raise ValueError(
+                "External CLI permissions are separate. Return with /agent frea."
+            )
+        executor = self.agent_loop.executor
+        target = arg.lower()
+        if command == "/yolo":
+            if target not in ("", "on", "off"):
+                raise ValueError("Use /yolo on or /yolo off")
+            target = "ask" if target == "off" else "yolo"
+        elif not target:
+            target = await self.show_dialog(
+                SelectPopup(
+                    title=f"Native permissions · {executor.mode.upper()}",
+                    current=executor.mode,
+                    options=[
+                        SelectOption("Ask", "ask", "Confirm sensitive operations"),
+                        SelectOption(
+                            "Coordinator",
+                            "coordinator",
+                            "Auto-approve enabled Herdr tasks",
+                        ),
+                        SelectOption("YOLO", "yolo", "Auto-approve all native tools"),
+                    ],
+                )
+            )
+            if not target:
+                return
+        if target not in executor.MODES:
+            raise ValueError("Use /mode ask, coordinator or yolo")
+        if target == "coordinator" and not self.repl.delegated:
+            raise ValueError(
+                "Coordinator needs hc and enabled templates. Start Frea with --templates reviewer,researcher outside an HC terminal."
+            )
+        if target != executor.mode and target != "ask":
+            from textwrap import fill
+
+            prompt = ConfirmPopup(
+                f"Enable {target.upper()}?",
+                fill(executor.MODES[target], width=68)
+                + "\nApplies until /mode ask or exit, including new chats.\n"
+                + os.getcwd()
+                + "\nHerdr templates · "
+                + (", ".join(sorted(self.repl.delegated)) or "none"),
+            )
+            prompt._focus_yes = False
+            if not await self.show_dialog(prompt):
+                return
+        executor.set_mode(target)
+        self.notify("Native permissions · " + target.upper(), executor.mode_description)
+
     async def _handle_slash_command(self, text: str) -> None:
         parts = text.split(maxsplit=1)
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
 
+        if cmd == "/coordinate":
+            if self.remote:
+                raise ValueError("Return with /agent frea before coordinating.")
+            if not arg:
+                self.notify(
+                    "Coordinator",
+                    "/coordinate TASK or /coordinate @TEMPLATE TASK\nPreview with /agents route TASK",
+                )
+                return
+            await self._run_agent_task("/coordinate " + arg)
+            return
+        if cmd in ("/mode", "/yolo"):
+            await self.mode_command(cmd, arg)
+            return
         if cmd in ("/save", "/sessions"):
             await self.snapshots(cmd, arg)
             return
@@ -740,6 +823,19 @@ class OpenCodeTUI:
 
             if self.remote:
                 self.notify("Herdr Core", "Use /agent frea to manage Frea's sub-agents")
+                return
+            if arg.split(" ", 1)[0] in ("status", "jobs", "route", "history"):
+                executor = self.agent_loop.executor
+                backend = getattr(executor.registry, "coordinator", None)
+                if not backend:
+                    self.notify("Coordinator", "Local tools")
+                    return
+                detail = (
+                    backend.history()
+                    if arg == "history"
+                    else await asyncio.to_thread(backend.inspect, arg)
+                )
+                self.notify("Coordinator · " + executor.mode.upper(), detail)
                 return
             if not arg:
                 await self.agent_picker()
@@ -977,6 +1073,13 @@ class OpenCodeTUI:
         self.refresh()
 
     def reset_session(self):
+        backend = getattr(
+            getattr(getattr(self.agent_loop, "executor", None), "registry", None),
+            "coordinator",
+            None,
+        )
+        if backend:
+            backend.reset()
         self.cards.clear()
         self._cache.clear()
         self.session.history.clear()
@@ -1171,6 +1274,12 @@ class OpenCodeTUI:
                 changed = False
                 if tools:
                     elapsed = f"running · {int(now-started)}s"
+                    if self.activity == "Delegating":
+                        backend = getattr(agent.executor.registry, "coordinator", None)
+                        if backend and (active := backend.progress()):
+                            from src.display import fit
+
+                            elapsed = f"{fit(active,36)} · {int(now-started)}s"
                     if tools[-1].status != elapsed:
                         tools[-1].status = elapsed
                         changed = True
@@ -1196,8 +1305,18 @@ class OpenCodeTUI:
             from src.display import fit
 
             label = "$ " + name
-            if name == "delegate_agent":
-                label = "Herdr · " + fit(str(args.get("template", "")), 32)
+            if name in ("delegate_agent", "delegate_team"):
+                jobs = args.get("tasks") if name == "delegate_team" else [args]
+                names = (
+                    ", ".join(
+                        str(job.get("template", ""))
+                        for job in jobs
+                        if isinstance(job, dict)
+                    )
+                    if isinstance(jobs, list)
+                    else ""
+                )
+                label = "Herdr · " + fit(names or "team", 44)
                 self.activity = "Delegating"
             answer.status = "Running " + label.removeprefix("$ ") + "…"
             tools.append(self.add_card("tool", label, "", status="running"))
@@ -1409,6 +1528,10 @@ class OpenCodeTUI:
                 if self.is_running
                 else "Idle"
             )
+            executor = getattr(self.agent_loop, "executor", None)
+            mode = getattr(executor, "mode", "ask")
+            if not self.remote and mode in ("yolo", "coordinator"):
+                state = mode.upper() + " · " + state
             return footer(
                 self.app.output.get_size().columns,
                 self.session.current_model,
@@ -1612,7 +1735,7 @@ class OpenCodeREPL:
         if not text:
             return False, ""
 
-        if text.startswith("/"):
+        if text.startswith("/") and text.split(maxsplit=1)[0] != "/coordinate":
             parts = text.split(maxsplit=1)
             cmd = parts[0].lower()
             arg = parts[1].strip() if len(parts) > 1 else ""

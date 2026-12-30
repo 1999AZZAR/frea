@@ -33,11 +33,14 @@ class SessionState:
 
 HELP_TEXT = """Available commands:
   /help                 - Display this help message
+  /mode [MODE]          - Choose ask, coordinator or yolo
+  /yolo [on|off]        - Auto-approve native tools or return to ask
   /save NAME            - Save native conversation locally (plaintext)
   /sessions [NAME]      - Browse or restore saved conversations
   /usage                - Show reported native token usage and cost
   /persona [reload]     - Show or reload Frea's local identity
-  /agents               - Herdr Core: templates, list, run, read, send, interrupt
+  /coordinate TASK      - Send a task to HC first, optionally using @TEMPLATE
+  /agents               - Herdr Core · status, route TASK, history, jobs and worker controls
   /hela                 - HeLa status, doctor, profiles, tools [filter], inspect NAME, run NAME JSON
   TUI keys              - Esc then Enter for newline, Ctrl+C to stop, PgUp/PgDn to scroll
   /new                  - Start a fresh conversation

@@ -1,10 +1,10 @@
 # Frea terminal gallery
 
-Captured from Frea’s terminal output at commit a215e5f with xterm.js and 24-bit color. HeLa uses the installed minimal runtime. Agent states, model catalogs, external sessions, saved chats, review results and usage figures are sample data. No account or paid model was used.
+Captured from Frea’s terminal output using the original a215e5f build and the newer coordinator build with xterm.js and 24-bit color. HeLa uses the installed minimal runtime. Agent states, model catalogs, external sessions, saved chats, review results and usage figures are sample data. No account or paid model was used.
 
-Most views use 104 × 28 cells. Help uses 106 × 38. Select any image for the full resolution.
+Most views use 104 × 28 cells. Help, permission modes and coordinator views use 106 × 38. Select any image for the full resolution.
 
-[Getting started](#getting-started) · [Herdr agents](#herdr-agents) · [HeLa and tools](#hela-and-tools) · [Persona and sessions](#persona-and-sessions) · [Compact terminal](#compact-terminal)
+[Getting started](#getting-started) · [Permission modes](#permission-modes) · [Coordinator](#coordinator) · [Herdr agents](#herdr-agents) · [HeLa and tools](#hela-and-tools) · [Persona and sessions](#persona-and-sessions) · [Compact terminal](#compact-terminal)
 
 ## Getting started
 
@@ -177,3 +177,41 @@ Most views use 104 × 28 cells. Help uses 106 × 38. Select any image for the fu
 `/connect · 40 × 14`
 
 [![Frea — Compact connections](27-connect40.png)](27-connect40.png)
+
+## Permission modes
+
+### Native permissions
+
+`/mode`
+
+[![Ask, Coordinator and YOLO](28-mode.png)](28-mode.png)
+
+### Enable YOLO
+
+`/yolo on`
+
+[![YOLO confirmation with template list](29-yolo-confirm.png)](29-yolo-confirm.png)
+
+### YOLO active
+
+[![YOLO status in the footer](30-yolo.png)](30-yolo.png)
+
+### Coordinator active
+
+`/mode coordinator`
+
+[![Coordinator status in the footer](31-coordinator.png)](31-coordinator.png)
+
+## Coordinator
+
+### Routing and worker inventory
+
+[![Routing and worker inventory](32-routes.png)](32-routes.png)
+
+### Route preview
+
+[![Route preview](33-route-preview.png)](33-route-preview.png)
+
+### Explicit dispatch and task history
+
+[![Explicit dispatch and task history](34-history.png)](34-history.png)

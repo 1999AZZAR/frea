@@ -478,12 +478,17 @@ class ConfirmPopup:
         from prompt_toolkit.widgets import TextArea
         from prompt_toolkit.layout import Dimension
 
+        width = max(12, min(80, get_app().output.get_size().columns - 6))
+        rows = sum(
+            1 + get_cwidth(line) // (width - 2) for line in self.message.splitlines()
+        )
         preview = TextArea(
             text=self.message,
+            width=Dimension(preferred=width, max=width),
             read_only=True,
             wrap_lines=True,
             scrollbar=True,
-            height=Dimension(min=2, preferred=min(16, 2 + self.message.count("\n"))),
+            height=Dimension(min=2, preferred=min(16, rows + 1)),
         )
 
         @kb.add("pageup")
