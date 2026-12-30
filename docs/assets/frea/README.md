@@ -1,6 +1,6 @@
 # Frea terminal gallery
 
-Captured from Frea’s terminal output using the original a215e5f build and the newer coordinator build with xterm.js and 24-bit color. HeLa uses the installed minimal runtime. Agent states, model catalogs, external sessions, saved chats, review results and usage figures are sample data. No account or paid model was used.
+Captured from Frea’s terminal output using the original a215e5f build, the coordinator build, and current harness and task menus with xterm.js and 24-bit color. HeLa uses the installed minimal runtime. Agent states, model catalogs, external sessions, saved chats, review results and usage figures are sample data. No account or paid model was used.
 
 Most views use 104 × 28 cells. Help, permission modes and coordinator views use 106 × 38. Select any image for the full resolution.
 
@@ -215,3 +215,19 @@ Most views use 104 × 28 cells. Help, permission modes and coordinator views use
 ### Explicit dispatch and task history
 
 [![Explicit dispatch and task history](34-history.png)](34-history.png)
+
+## Harness and shared tasks
+
+These views use sample task titles and detected CLI availability.
+
+### Agent harnesses
+
+`/harness`
+
+[![Agent harnesses](35-harness.png)](35-harness.png)
+
+### Shared task board
+
+`/tasks`
+
+[![Shared task board](36-tasks.png)](36-tasks.png)

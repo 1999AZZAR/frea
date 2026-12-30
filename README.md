@@ -60,7 +60,7 @@ Use `/tasks` for the [shared project board](docs/coordinator.md#shared-tasks) an
 
 ## Guides
 
-- [Terminal, persona and sessions](docs/terminal.md) · [34 screenshots](docs/assets/frea/README.md)
+- [Terminal, persona and sessions](docs/terminal.md) · [36 screenshots](docs/assets/frea/README.md)
 - [Coordinator and background workers](docs/coordinator.md)
 - [HeLa installation and diagnostics](docs/hela.md)
 - [Configuration, routing and automation](docs/configuration.md)
