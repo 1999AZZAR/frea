@@ -20,8 +20,26 @@ HARNESSES = {
 HELP = """frea harness [list | install NAME | login NAME]
 frea spawn NAME
 frea split NAME NAME [NAME ...]
-Use opencode, claude, codex, gemini, shell or an existing HC address (t1).
+Use opencode, opencode+hela, claude, codex, gemini, shell or an existing HC address (t1).
 Split requires hc and tmux. Ctrl+B then arrows to focus, d to detach."""
+
+
+def live_panes():
+    """Discover this project's human-operated sessions, excluding delegated workers."""
+    if not herdr.executable():
+        return {}
+    try:
+        rows = herdr._request(
+            "ls", "--label", herdr.project_label(), "--label", "frea_view=interactive"
+        ).get("terminals", [])
+    except (ValueError, OSError):
+        return {}
+    return {
+        row["address"]: row.get("agent", "terminal")
+        for row in rows
+        if re.fullmatch(r"t[0-9]+", row.get("address", ""))
+        and row.get("state") == "live"
+    }
 
 
 def inventory():
@@ -47,6 +65,8 @@ def setup_command(action, name):
 
 
 def program(name):
+    if name == "opencode+hela":
+        name = "opencode"
     if name in ("shell", "terminal"):
         binary = os.getenv("SHELL") or "/bin/sh"
     elif name in HARNESSES:
@@ -72,7 +92,16 @@ def workspace(names):
         raise ValueError("Split view requires Herdr Core (hc) and tmux on PATH.")
     # Resolve every executable before starting any persistent terminals.
     targets = [n if re.fullmatch(r"t[0-9]+", n) else program(n) for n in names]
+    config = None
+    if "opencode+hela" in names:
+        from src.hela_bridge import opencode_config
+
+        config = opencode_config()
     if not hc:
+        if config:
+            return subprocess.call(
+                targets, env={**os.environ, "OPENCODE_CONFIG_CONTENT": config}
+            )
         if targets[0].startswith("t"):
             raise ValueError("Install Herdr Core to attach to a terminal.")
         return subprocess.call(targets)
@@ -84,10 +113,13 @@ def workspace(names):
     addresses = []
     started = []
     try:
-        for target in targets:
+        for name, target in zip(names, targets):
             if target in existing:
                 addresses.append(target)
                 continue
+            argv = [shlex.quote(target) if os.name == "posix" else target]
+            if name == "opencode+hela":
+                argv = ["env", "OPENCODE_CONFIG_CONTENT=" + config, target]
             reply = herdr._request(
                 "run",
                 "--bg",
@@ -96,7 +128,9 @@ def workspace(names):
                 os.getcwd(),
                 "--label",
                 herdr.project_label(),
-                shlex.quote(target) if os.name == "posix" else target,
+                "--label",
+                "frea_view=interactive",
+                *argv,
             )
             address = reply.get("address", "")
             if not re.fullmatch(r"t[0-9]+", address):
@@ -152,6 +186,10 @@ def tile(tmux, hc, addresses):
                 address,
             )
             run("select-layout", "tiled")
+        run("set-option", "-w", "pane-border-status", "top")
+        run("set-option", "-w", "pane-border-format", " HC #{@frea_address} ")
+        for index, address in enumerate(addresses):
+            run("set-option", "-p", "-t", f"frea:0.{index}", "@frea_address", address)
         run("attach-session", "-t", "frea")
         return 0
     finally:

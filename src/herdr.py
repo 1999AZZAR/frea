@@ -30,7 +30,7 @@ def _request(*args):
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=4 if args[0] == "templates" else 75,
+            timeout=4 if args[0] in ("templates", "ls") else 75,
             env={
                 k: v
                 for k, v in os.environ.items()

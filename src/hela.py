@@ -90,7 +90,8 @@ def catalog(registry, query=""):
         name.removeprefix(PREFIX): tool
         for name, tool in registry._tools.items()
         if name.startswith(PREFIX)
-        and query.lower() in (name + " " + tool.description).lower()
+        and query.removeprefix(PREFIX).lower()
+        in (name.removeprefix(PREFIX) + " " + tool.description).lower()
     }
 
 
@@ -160,13 +161,18 @@ def parse_call(registry, text):
 
 
 def cli(argv):
+    if argv == ["serve"]:
+        from src.hela_bridge import serve
+
+        return serve()
     import argparse
     import sys
     from src.executor import ToolRegistry, ToolExecutor
     from src.mcp import get_all_mcp_servers_config, load_mcp_servers
 
     parser = argparse.ArgumentParser(
-        prog="frea hela", description="Use HeLa directly without a model"
+        prog="frea hela",
+        description="Use HeLa directly without a model. Run frea hela serve for filtered stdio MCP.",
     )
     parser.add_argument("--hela-profile", metavar="NAME")
     parser.add_argument(
@@ -299,13 +305,21 @@ class ToolSelection:
                 success=False,
                 error="Use a string query and a non-negative integer offset",
             )
-        words = query.casefold().replace("_", " ").split()
+        query = query.strip().casefold().removeprefix(PREFIX)
+        words = query.replace("_", " ").split()
         hits = []
         for name, schema in self.index.items():
-            text = (name + " " + schema["function"]["description"]).casefold()
+            text = (
+                name.removeprefix(PREFIX) + " " + schema["function"]["description"]
+            ).casefold()
             if all(word in text for word in words):
                 hits.append(name)
-        hits.sort(key=lambda name: (-sum(word in name.lower() for word in words), name))
+
+        def rank(name):
+            short = name.removeprefix(PREFIX).casefold()
+            return (short != query, -sum(word in short for word in words), short)
+
+        hits.sort(key=rank)
         self.selected = hits[offset : offset + 8]
         return ToolResult(
             success=True,

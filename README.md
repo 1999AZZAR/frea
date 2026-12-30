@@ -27,6 +27,8 @@ The PATH change lasts for this shell. To keep it, add the absolute path of the c
 
 ## Native agents and split terminals
 
+Use `frea split opencode+hela shell` to open [OpenCode with selected HeLa tools](docs/hela.md#opencode-with-hela) beside a shell. See [how Frea coordinates HC, OpenCode and tmux](docs/meta-harness.md).
+
 Open `/harness` in Frea to install or sign in to OpenCode, Claude Code, Codex or Gemini CLI. Use `/spawn` for one terminal or `/split` to build a tiled view. These commands also work directly from your shell without a Frea model key.
 
 ```bash

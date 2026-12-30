@@ -38,3 +38,29 @@ In the TUI, **/hela** shows both workspace paths and tool counts. **/hela profil
 Use **frea hela doctor** or **/hela doctor** to check the connection and approve one read-only Mitosis probe. The diagnostic hides the returned server list. A successful probe verifies only Mitosis. If it fails, check the runtime workspace and data directory permissions.
 
 In chat, Frea exposes a local `hela_search` function. The agent can search by cell or keyword and load up to eight matching tool definitions at a time. Each search replaces the previous selection. The next user turn starts with a fresh selection. Search reads the registered catalog locally. Actual calls go through the normal approval policy.
+
+## OpenCode with HeLa
+
+Choose **OpenCode + HeLa** in `/spawn` or `/split`. For a side-by-side workspace, run the following from your shell after installing OpenCode, HC and tmux.
+
+```sh
+frea hela status
+frea split opencode+hela shell
+```
+
+In OpenCode, check `/mcp` for the **frea** server. Try asking it to use `frea_search` for “mitosis time” and then use `frea_hela_mitosis_get_current_time` for UTC. Approve calls in OpenCode. A model account is needed for chat. Plain `opencode` panes retain their usual configuration.
+
+### Select what a pane can call
+
+The default bridge exposes catalog search and a timezone clock. Search returns up to eight names with descriptions and an enabled flag per page. Search never grants execution. Use an empty list for discovery only, or choose up to eight exact names from `frea hela tools`. Inspect the inputs and side effects first. The selection replaces the default for new processes.
+
+```sh
+frea hela tools time
+frea hela inspect hela_mitosis_convert_time
+FREA_HELA_TOOLS='' frea spawn opencode+hela
+FREA_HELA_TOOLS=hela_mitosis_get_current_time,hela_mitosis_convert_time frea spawn opencode+hela
+```
+
+The bridge requires one enabled managed runtime. Choose a profile with `FREA_HELA_PROFILE` when needed. Custom server overrides, unknown names and wildcards are rejected. Existing running panes retain their original selection. To use the same surface from another trusted MCP client, configure an absolute path to `src/frea` with arguments `hela serve` and require approval in that client. This command speaks newline-delimited MCP over stdio and returns text results.
+
+**Trust boundary.** Frea injects a process-local OpenCode configuration and requests `ask` for `frea_*`. It leaves user and project files untouched. Keep the server name `frea` free. If `OPENCODE_CONFIG_CONTENT` is already set, configure the server in your existing settings instead. The MCP bridge enforces the tool list but does not display confirmation prompts. The client owns approvals. Its shell, existing MCP servers and other permissions remain independent. Each pane starts its own runtime process and can share the same HeLa data. Avoid concurrent writes to the same resources. Never grant a broad dispatcher or shell tool on the assumption that its name restricts its effects.

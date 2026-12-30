@@ -829,11 +829,25 @@ class OpenCodeTUI:
                 if not await self.show_dialog(popup):
                     return
         elif not args:
+            live = await asyncio.to_thread(workspace.live_panes)
             while True:
                 options = [SelectOption("Terminal", "shell", "Interactive shell")]
                 for name in workspace.HARNESSES:
                     if workspace.shutil.which(name):
                         options.append(SelectOption(name, name, "Open native CLI"))
+                if workspace.shutil.which("opencode"):
+                    options.append(
+                        SelectOption(
+                            "OpenCode + HeLa",
+                            "opencode+hela",
+                            "Filtered HeLa MCP tools · ask",
+                        )
+                    )
+                options.extend(
+                    SelectOption(f"Resume {address}", address, agent)
+                    for address, agent in live.items()
+                    if address not in args
+                )
                 if len(args) >= 2:
                     options.insert(
                         0, SelectOption("Open split", "open", " + ".join(args))
