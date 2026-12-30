@@ -1,9 +1,10 @@
 """Interactive terminal UI for Frea and HeLa."""
 
 import asyncio
+from bisect import bisect_left
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, TextIO, Tuple
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
@@ -77,6 +78,17 @@ class TranscriptCard:
     status: Optional[str] = None
     model: str = ""
 
+    _invalidate: Any = field(default=None, repr=False, compare=False)
+
+    def __setattr__(self, name, value):
+        if name in ("body", "collapsed", "status", "kind") and self._invalidate:
+            self._invalidate()
+        super().__setattr__(name, value)
+
+    def finish_tool(self, output, success):
+        self.body = str(output)
+        self.collapsed = success and self.is_foldable()
+
     def is_foldable(self) -> bool:
         if self.kind not in ("assistant", "tool", "error"):
             return False
@@ -109,7 +121,7 @@ class OpenCodeTUI:
         self.activity = ""
         self.saved_history = []
         self._offset = 0
-        self._cache = {}
+        self._ends: list[int] = []
         self.repl = repl
         self.session = repl.session
         self.theme = repl.theme
@@ -195,6 +207,12 @@ class OpenCodeTUI:
         self._next_id += 1
         return cid
 
+    def _track_card(self, card, index):
+        def invalidate(ends=self._ends):
+            del ends[index:]
+
+        card._invalidate = invalidate
+
     def add_card(
         self,
         kind: str,
@@ -213,6 +231,7 @@ class OpenCodeTUI:
             status=status,
             model=model,
         )
+        self._track_card(card, len(self.cards))
         self.cards.append(card)
         est_lines = (card.body.count("\n") + 2) if card.body else 3
         self._total_lines += est_lines
@@ -325,39 +344,34 @@ class OpenCodeTUI:
 
         # Keep only a screen plus overscan around the scroll anchor.
         header = sum(t[1].count("\n") for t in tokens)
-        total = header
-        spans = []
-        fresh = {}
-        for card in self.cards:
-            key = (card.body, card.status, card.collapsed, card.kind)
-            cached = self._cache.get(card.id)
-            if cached and cached[0] == key:
-                height = cached[1]
+        # Cumulative heights exclude the header, which changes on resize.
+        ends = self._ends
+        for index in range(len(ends), len(self.cards)):
+            card = self.cards[index]
+            count = len(card.body.splitlines())
+            if card.kind == "assistant":
+                height = 2 + (3 if card.collapsed and count > 2 else count)
+                if count <= 2 and not card.status:
+                    height -= 1
+            elif card.kind == "tool":
+                height = 2 + (min(count, 1) if card.collapsed else count)
+            elif card.kind == "user":
+                height = 1 + max(count, 1)
             else:
-                count = len(card.body.splitlines())
-                if card.kind == "assistant":
-                    height = 2 + (3 if card.collapsed and count > 2 else count)
-                    if count <= 2 and not card.status:
-                        height -= 1
-                elif card.kind == "tool":
-                    height = 2 + (min(count, 1) if card.collapsed else count)
-                elif card.kind == "user":
-                    height = 1 + max(count, 1)
-                else:
-                    height = 2 + (count if count > 1 else 0)
-            fresh[card.id] = (key, height)
-            spans.append((total, total + height, card))
-            total += height
-        self._cache = fresh
+                height = 2 + (count if count > 1 else 0)
+            ends.append((ends[-1] if ends else 0) + height)
+        total = header + (ends[-1] if ends else 0)
         self._total_lines = total
         target = total if self._user_scrolled_line is None else self._user_scrolled_line
         margin = max(60, self.app.output.get_size().rows * 2) if self.app else 60
         self._offset = 0
-        for start, end, card in spans:
-            if end < target - margin:
-                tokens.clear()
-                self._offset = end
-                continue
+        first = bisect_left(ends, target - margin - header)
+        if first:
+            tokens.clear()
+            self._offset = header + ends[first - 1]
+        for index in range(first, len(self.cards)):
+            card = self.cards[index]
+            start = header + (ends[index - 1] if index else 0)
             if start > target + margin:
                 break
             is_hovered = self.hovered_card_id == card.id
@@ -938,7 +952,7 @@ class OpenCodeTUI:
                 if chosen:
                     try:
                         self.repl._switch_model(chosen)
-                        self.reset_session()
+                        self.clear_transcript()
                         self.saved_history = []
                         self.session.current_model = chosen
                         self.add_card("note", "Model", f"Switched model → {chosen}")
@@ -949,7 +963,7 @@ class OpenCodeTUI:
             else:
                 try:
                     self.repl._switch_model(arg)
-                    self.reset_session()
+                    self.clear_transcript()
                     self.saved_history = []
                     self.session.current_model = arg
                     self.add_card("note", "Model", f"Switched model → {arg}")
@@ -995,7 +1009,7 @@ class OpenCodeTUI:
 
         if cmd == "/clear":
             self.cards.clear()
-            self._cache.clear()
+            self._ends.clear()
             self._total_lines = 0
             self._user_scrolled_line = None
             if self.app:
@@ -1073,17 +1087,12 @@ class OpenCodeTUI:
         self.refresh()
 
     def reset_session(self):
-        backend = getattr(
-            getattr(getattr(self.agent_loop, "executor", None), "registry", None),
-            "coordinator",
-            None,
-        )
-        if backend:
-            backend.reset()
+        self.repl.reset_context()
+        self.clear_transcript()
+
+    def clear_transcript(self):
         self.cards.clear()
-        self._cache.clear()
-        self.session.history.clear()
-        self.session.last_response = ""
+        self._ends.clear()
         self._user_scrolled_line = None
         self._total_lines = 0
 
@@ -1193,6 +1202,9 @@ class OpenCodeTUI:
         finally:
             if self.login_card in self.cards:
                 self.cards.remove(self.login_card)
+                self._ends.clear()
+                for index, card in enumerate(self.cards):
+                    self._track_card(card, index)
             self.login_card = None
         await self.disconnect()
         self.local_identity = self.session.current_model, self.session.current_provider
@@ -1329,8 +1341,7 @@ class OpenCodeTUI:
                 card.status = "✓ completed" if success else "failed"
                 if success and elapsed >= 1:
                     card.status += f" · {elapsed:.1f}s"
-                card.body = str(output)
-                card.collapsed = True
+                card.finish_tool(output, success)
             self.activity = ""
             answer.status = "Processing…"
             self.refresh()
@@ -1651,24 +1662,28 @@ class OpenCodeREPL:
     def _provider_name(provider):
         return type(provider).__name__.removesuffix("Provider").lower()
 
+    def reset_context(self):
+        backend = getattr(
+            getattr(getattr(self.agent_loop, "executor", None), "registry", None),
+            "coordinator",
+            None,
+        )
+        if backend:
+            backend.reset()
+        self.session.history.clear()
+        self.session.last_response = ""
+        if isinstance(self.agent_loop, AgentLoop):
+            self.agent_loop.history = self.session.history
+
     def _switch_model(self, model_name: str) -> None:
         """Hot-swap the underlying provider when the user types /model <name>."""
         from src.providers import get_provider
 
-        # Detect provider family from model name
-        if "openrouter" in model_name.lower():
-            provider_key = "openrouter"
-        elif "/" in model_name:
-            provider_key = model_name.split("/")[0]
-        else:
-            provider_key = model_name  # e.g. "kimi-k2.5-free" → OpencodeProvider
-
-        new_provider = get_provider(provider_key, model=model_name)
+        new_provider = get_provider(model_name)
+        self.reset_context()
         if self.agent_loop:
             self.agent_loop.provider = new_provider
         self.session.current_provider = self._provider_name(new_provider)
-        self.session.history.clear()
-        self.session.last_response = ""
 
     def _on_tool_call(self, name: str, args: Dict[str, Any]) -> None:
         from src.cards import render_tool_call
@@ -1740,6 +1755,32 @@ class OpenCodeREPL:
             cmd = parts[0].lower()
             arg = parts[1].strip() if len(parts) > 1 else ""
 
+            executor = getattr(self.agent_loop, "executor", None)
+            if cmd in ("/mode", "/yolo"):
+                if not executor:
+                    raise ValueError("No native executor")
+                if (cmd, arg.lower()) in (("/mode", "ask"), ("/yolo", "off")):
+                    executor.set_mode("ask")
+                elif cmd != "/mode" or arg:
+                    raise ValueError(
+                        "Use /mode ask or /yolo off. Select elevated permissions at startup."
+                    )
+                return False, "Native permissions · " + executor.mode.upper()
+            if cmd == "/usage" and self.agent_loop:
+                return False, self.agent_loop.usage.summary()
+            if cmd == "/agents" and executor:
+                backend = getattr(executor.registry, "coordinator", None)
+                if not backend:
+                    raise ValueError("Coordinator unavailable")
+                return (
+                    False,
+                    backend.history()
+                    if arg == "history"
+                    else backend.inspect(arg or "status"),
+                )
+            if cmd == "/new":
+                self.reset_context()
+                return False, "New conversation"
             if cmd == "/hela" and self.agent_loop:
                 from src.hela import report
 
@@ -1791,6 +1832,8 @@ class OpenCodeREPL:
                 return False, ""
 
             res = handle_slash_command(text, self.session)
+            if res.failed:
+                raise ValueError(res.output)
             return res.exit_requested, res.output or ""
 
         if not self.agent_loop:
@@ -1877,6 +1920,10 @@ class OpenCodeREPL:
 
                     if should_exit:
                         break
+                except ValueError as exc:
+                    out_stream.write(f"Error: {exc}\n")
+                    out_stream.flush()
+                    return 2
                 except (KeyboardInterrupt, EOFError):
                     out_stream.write("\nSession interrupted. Exiting.\n")
                     out_stream.flush()

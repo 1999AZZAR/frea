@@ -96,7 +96,7 @@ def welcome(
         left = max(0, (width - 32) // 2)
         tokens.append((VIOLET, " " * left + fit(cmd.ljust(14), width)))
         tokens.append((TEXT, fit(desc, width - left - 14) + "\n"))
-    if height >= 22:
+    if height >= 24:
         tokens.append(("", "\n"))
         center(MUTED, "Enter to send   ·   Esc then Enter for a new line")
     return tokens
@@ -112,6 +112,10 @@ def footer(width, model, state, count, usage=None):
             detail += f" · ${usage.cost:.4f}"
         if len(detail) + len(state) + len(right) + 40 < width:
             right = detail + "   " + right
+    if width < 56 and state.startswith("COORDINATOR · "):
+        state = "Coord · " + state.removeprefix("COORDINATOR · ")
+        if width < 44:
+            state = state.replace("Delegating", "Run")
     if budget < len(right) + len(state) + 5:
         return [(TEXT, fit(state, budget))]
     left = " " + state

@@ -75,9 +75,9 @@ def test_e2e_interactive_run():
 def test_e2e_permission_prompt_rendering():
     from src.executor import default_confirm
 
-    with patch("builtins.input", return_value="y"), patch(
-        "src.ui.console.print"
-    ) as mock_print:
+    with patch("sys.stdin.isatty", return_value=True), patch(
+        "builtins.input", return_value="y"
+    ), patch("src.ui.console.print") as mock_print:
         allowed = default_confirm("bash_run", {"command": "echo test"})
         assert allowed is True
         mock_print.assert_called_once()

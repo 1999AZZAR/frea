@@ -84,3 +84,38 @@ def test_update_plan_invalid():
     res = update_plan("not a list")  # type: ignore
     assert res.success is False
     assert "must be a list" in res.error.lower()
+
+
+def test_bounded_foreground_streams():
+    result = run_command(
+        "head -c 100000 /dev/zero; head -c 100000 /dev/zero >&2; exit 1"
+    )
+    for text in (result.output, result.error):
+        assert text.endswith("(output truncated)")
+        assert len(text) < 33000
+
+
+def test_background_tail_and_retention():
+    import io
+    from unittest.mock import Mock
+    from src.tools import JobRegistry, MAX_COMMAND_OUTPUT
+
+    registry = JobRegistry(retention=1)
+
+    def finish(data):
+        job = registry.register("test", Mock(stdout=io.BytesIO(data), returncode=0))
+        for _ in range(200):
+            if registry.get_status(job)["exit_code"] is not None:
+                return job
+            time.sleep(0.005)
+        raise AssertionError("drain timed out")
+
+    first = finish(b"x" * 100000 + b"tail")
+    info = registry.get_status(first)
+    assert info["truncated"] and info["output"].endswith("tail")
+    assert len(info["output"]) == MAX_COMMAND_OUTPUT
+    time.sleep(0.11)
+    assert registry.get_status(first)["elapsed_seconds"] == info["elapsed_seconds"]
+    second = finish(b"ok")
+    assert registry.get_status(first) is None
+    assert registry.get_status(second)["output"] == "ok"

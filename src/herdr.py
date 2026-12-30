@@ -475,6 +475,15 @@ class Coordinator:
         if address:
             row = project_terminals().get(address, {})
             if row.get("template") == name and row.get("status") == "idle":
+                # HC reads a terminal snapshot, which can still contain earlier turns.
+                from difflib import SequenceMatcher
+
+                def snapshot():
+                    return (
+                        _request("read", "--lines", "80", address).get("text") or ""
+                    ).splitlines()
+
+                before = snapshot()
                 sent = _request(
                     "send",
                     "--if",
@@ -497,8 +506,13 @@ class Coordinator:
                     and wait.get("reason") == "status"
                     and wait.get("status") in ("idle", "done")
                 ):
-                    result["output"] = _request("read", "--lines", "80", address).get(
-                        "text"
+                    after = snapshot()
+                    changes = SequenceMatcher(None, before, after).get_opcodes()
+                    result["output"] = "\n".join(
+                        line
+                        for tag, _, _, start, end in changes
+                        if tag in ("insert", "replace")
+                        for line in after[start:end]
                     )
                 return self._remember(name, result)
         return self._remember(name, _launch(name, task, background=False))

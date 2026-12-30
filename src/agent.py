@@ -162,6 +162,7 @@ class AgentLoop:
         steps_taken = 0
         tool_calls_count = 0
         delegations_left = limit
+        dispatched = set()
 
         while steps_taken < self.max_steps:
             if self.cancelled.is_set():
@@ -258,11 +259,20 @@ class AgentLoop:
                         pass
 
                 slots = 0
+                jobs = []
                 if tc.name == "delegate_agent":
+                    jobs = [tc.arguments]
                     slots = 1
                 elif tc.name == "delegate_team":
                     jobs = tc.arguments.get("tasks")
                     slots = len(jobs) if isinstance(jobs, list) and jobs else 1
+                keys = {
+                    (job["template"], job["task"].strip())
+                    for job in (jobs if isinstance(jobs, list) else [])
+                    if isinstance(job, dict)
+                    and isinstance(job.get("template"), str)
+                    and isinstance(job.get("task"), str)
+                }
                 if selection and tc.name == "hela_search":
                     result = selection.search(tc.arguments)
                 elif slots > delegations_left:
@@ -271,7 +281,13 @@ class AgentLoop:
                         success=False,
                         error="Delegation closed for this turn. Continue locally.",
                     )
+                elif keys & dispatched:
+                    result = ToolResult(
+                        success=False,
+                        error="Already delegated this turn. Use the previous report or submit only new jobs.",
+                    )
                 else:
+                    dispatched.update(keys)
                     result = self.executor.execute(tc.name, tc.arguments)
                     if slots:
                         delegations_left = (

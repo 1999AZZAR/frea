@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import hashlib
+import sys
 import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -63,6 +64,7 @@ class ToolRegistry:
     def __init__(self, tools: Optional[Dict[str, ToolDefinition]] = None):
         self._tools: Dict[str, ToolDefinition] = tools or {}
         self._mcp_clients: List[Any] = []
+        self._mcp_tools: Dict[str, ToolDefinition] = {}
 
     def register(self, definition: ToolDefinition) -> None:
         self._tools[definition.name] = definition
@@ -88,6 +90,10 @@ class ToolRegistry:
                         suffix = hashlib.sha256(full_name.encode()).hexdigest()[:10]
                         alias = f"{alias[:53]}_{suffix}"
                     full_name = alias
+                if full_name in self._tools or full_name in {
+                    "delegate_agent", "delegate_team", "agent_status"
+                }:
+                    continue
                 desc = t.get("description", f"MCP tool from {server_name}")
                 params = t.get("inputSchema") or {"type": "object", "properties": {}}
 
@@ -103,6 +109,7 @@ class ToolRegistry:
                         requires_confirmation=True,
                     )
                 )
+                self._mcp_tools[full_name] = self._tools[full_name]
         except Exception:
             pass
 
@@ -117,14 +124,10 @@ class ToolRegistry:
     def reload_mcp(self, clients: Dict[str, Any]) -> None:
         """Stop current MCP clients and re-register newly loaded clients."""
         self.stop_all_mcp()
-        # Remove tool definitions belonging to old MCP clients
-        old_prefixes = tuple(
-            f"{getattr(c.config, 'name', '')}_" for c in self._mcp_clients
-        )
-        if old_prefixes:
-            for name in list(self._tools.keys()):
-                if name.startswith(old_prefixes):
-                    self._tools.pop(name, None)
+        for name, definition in self._mcp_tools.items():
+            if self._tools.get(name) is definition:
+                del self._tools[name]
+        self._mcp_tools.clear()
         self._mcp_clients.clear()
         for client in clients.values():
             self.register_mcp_client(client)
@@ -630,6 +633,8 @@ def default_confirm(tool_name: str, args: Dict[str, Any]) -> bool:
     from src.cards import render_permission_prompt
     from src.ui import console
 
+    if not sys.stdin.isatty():
+        return False
     prompt = render_permission_prompt(tool_name, args)
     console.print(prompt, end="")
     response = input().strip().lower()

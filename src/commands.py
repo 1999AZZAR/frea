@@ -10,6 +10,7 @@ class CommandResult:
     handled: bool
     exit_requested: bool = False
     output: Optional[str] = None
+    failed: bool = False
 
 
 @dataclass
@@ -208,6 +209,7 @@ def handle_slash_command(user_input: str, session: SessionState) -> CommandResul
                     session.current_model = old
                     return CommandResult(
                         handled=True,
+                        failed=True,
                         output=f"Failed to switch model: {exc}",
                     )
             return CommandResult(handled=True, output=f"Switched model → {arg}")
@@ -232,5 +234,6 @@ def handle_slash_command(user_input: str, session: SessionState) -> CommandResul
     else:
         return CommandResult(
             handled=True,
+            failed=True,
             output=f"Unknown command: {cmd}. Type /help for available options.",
         )

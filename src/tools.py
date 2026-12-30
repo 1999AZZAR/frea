@@ -273,7 +273,9 @@ class JobInfo:
     command: str
     process: subprocess.Popen
     start_time: float
-    output_lines: List[str] = field(default_factory=list)
+    output: bytearray = field(default_factory=bytearray)
+    truncated: bool = False
+    finished: Optional[float] = None
     status: str = "running"  # "running", "completed", "failed", "terminated"
     exit_code: Optional[int] = None
 
@@ -281,7 +283,9 @@ class JobInfo:
 class JobRegistry:
     """Thread-safe registry for background commands."""
 
-    def __init__(self):
+    def __init__(self, retention=64):
+        self._completed = []
+        self._retention = retention
         self._jobs: Dict[str, JobInfo] = {}
         self._lock = threading.Lock()
 
@@ -291,7 +295,7 @@ class JobRegistry:
             job_id=job_id,
             command=command,
             process=proc,
-            start_time=time.time(),
+            start_time=time.monotonic(),
         )
         with self._lock:
             self._jobs[job_id] = info
@@ -299,13 +303,19 @@ class JobRegistry:
         # Launch output drainer thread
         def drain(p: subprocess.Popen, j_info: JobInfo):
             if p.stdout:
-                for line in iter(p.stdout.readline, ""):
-                    if not line:
-                        break
-                    with self._lock:
-                        j_info.output_lines.append(line.rstrip())
+                with p.stdout:
+                    while chunk := p.stdout.read1(8192):
+                        with self._lock:
+                            j_info.output.extend(chunk)
+                            if len(j_info.output) > MAX_COMMAND_OUTPUT:
+                                j_info.truncated = True
+                                del j_info.output[:-MAX_COMMAND_OUTPUT]
             p.wait()
             with self._lock:
+                j_info.finished = time.monotonic()
+                self._completed.append(j_info.job_id)
+                if len(self._completed) > self._retention:
+                    self._jobs.pop(self._completed.pop(0), None)
                 j_info.exit_code = p.returncode
                 if j_info.status == "running":
                     j_info.status = "completed" if p.returncode == 0 else "failed"
@@ -319,17 +329,15 @@ class JobRegistry:
             job = self._jobs.get(job_id)
             if not job:
                 return None
-            elapsed = time.time() - job.start_time
-            if job.process.poll() is not None and job.status == "running":
-                job.exit_code = job.process.returncode
-                job.status = "completed" if job.exit_code == 0 else "failed"
+            elapsed = (job.finished or time.monotonic()) - job.start_time
             return {
                 "job_id": job.job_id,
                 "command": job.command,
                 "status": job.status,
                 "exit_code": job.exit_code,
                 "elapsed_seconds": round(elapsed, 1),
-                "output": "\n".join(job.output_lines),
+                "output": job.output.decode(errors="replace"),
+                "truncated": job.truncated,
             }
 
     def stop(self, job_id: str) -> bool:
@@ -339,10 +347,17 @@ class JobRegistry:
                 return False
             if job.process.poll() is None:
                 try:
-                    job.process.terminate()
-                    time.sleep(0.1)
-                    if job.process.poll() is None:
-                        job.process.kill()
+                    if os.name == "posix":
+                        os.killpg(job.process.pid, signal.SIGTERM)
+                    else:
+                        job.process.terminate()
+                    try:
+                        job.process.wait(timeout=0.1)
+                    except subprocess.TimeoutExpired:
+                        if os.name == "posix":
+                            os.killpg(job.process.pid, signal.SIGKILL)
+                        else:
+                            job.process.kill()
                 except Exception:
                     pass
             job.status = "terminated"
@@ -368,8 +383,8 @@ def run_command(
                 cwd=cwd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
+                start_new_session=os.name == "posix",
+                stdin=subprocess.DEVNULL,
             )
             job_id = _GLOBAL_JOB_REGISTRY.register(command, proc)
             return ToolResult(
@@ -385,52 +400,61 @@ def run_command(
 
     try:
         cancel = command_cancel.get()
-        if cancel is None:
-            proc = subprocess.run(
-                command,
-                shell=True,
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        else:
-            if cancel.is_set():
-                return ToolResult(success=False, error="Cancelled")
-            with subprocess.Popen(
-                command,
-                shell=True,
-                cwd=cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=os.name == "posix",
-            ) as child:
-                deadline = time.monotonic() + timeout
-                while True:
-                    if cancel.is_set() or time.monotonic() >= deadline:
-                        if os.name == "posix":
-                            os.killpg(child.pid, signal.SIGKILL)
-                        else:
-                            child.kill()
-                        child.wait()
-                        if cancel.is_set():
-                            return ToolResult(success=False, error="Cancelled")
-                        raise subprocess.TimeoutExpired(command, timeout)
+        if cancel is not None and cancel.is_set():
+            return ToolResult(success=False, error="Cancelled")
+        with subprocess.Popen(
+            command,
+            shell=True,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=os.name == "posix",
+        ) as proc:
+            deadline = time.monotonic() + timeout
+            buffers = [bytearray(), bytearray()]
+
+            def capture(stream, buffer):
+                # Drain both pipes concurrently, retaining one extra byte to detect truncation.
+                while chunk := stream.read1(8192):
+                    buffer.extend(chunk[: MAX_COMMAND_OUTPUT + 1 - len(buffer)])
+
+            readers = [
+                threading.Thread(target=capture, args=(stream, buffer), daemon=True)
+                for stream, buffer in zip((proc.stdout, proc.stderr), buffers)
+            ]
+            for reader in readers:
+                reader.start()
+            while proc.poll() is None or any(t.is_alive() for t in readers):
+                cancelled = cancel is not None and cancel.is_set()
+                if cancelled or time.monotonic() >= deadline:
+                    if os.name == "posix":
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    else:
+                        proc.kill()
+                    if cancelled:
+                        return ToolResult(success=False, error="Cancelled")
+                    raise subprocess.TimeoutExpired(command, timeout)
+                for reader in readers:
+                    reader.join(0.025)
+                if not any(t.is_alive() for t in readers):
                     try:
-                        stdout, stderr = child.communicate(timeout=0.1)
-                        break
+                        proc.wait(timeout=0.05)
                     except subprocess.TimeoutExpired:
-                        continue
-                proc = subprocess.CompletedProcess(
-                    command, child.returncode, stdout, stderr
-                )
+                        pass
+
+        def decode(buffer):
+            text = buffer[:MAX_COMMAND_OUTPUT].decode(errors="replace")
+            return text + (
+                "\n... (output truncated)" if len(buffer) > MAX_COMMAND_OUTPUT else ""
+            )
+
         success = proc.returncode == 0
-        output = proc.stdout
-        if len(output) > MAX_COMMAND_OUTPUT:
-            output = output[:MAX_COMMAND_OUTPUT] + "\n... (output truncated)"
-        error = proc.stderr if not success else None
+        output = decode(buffers[0])
+        error = decode(buffers[1]) if not success else None
         return ToolResult(
             success=success,
             output=output,
@@ -458,8 +482,8 @@ def command_status(job_id: str) -> ToolResult:
         return ToolResult(success=False, error=f"Unknown background job ID: {job_id}")
 
     output_snippet = info["output"]
-    if len(output_snippet) > MAX_COMMAND_OUTPUT:
-        output_snippet = output_snippet[-MAX_COMMAND_OUTPUT:] + "\n... (tail truncated)"
+    if info["truncated"]:
+        output_snippet = "... (earlier output truncated)\n" + output_snippet
 
     summary = (
         f"Job: {info['job_id']}\n"

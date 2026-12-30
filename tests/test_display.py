@@ -73,3 +73,14 @@ def test_herdr_home_and_remote():
     for width in range(25, 110):
         line = plain(footer(width, "模型" * 40, "Loading agents", 100))
         assert get_cwidth(line) <= width
+
+
+@pytest.mark.parametrize("height", [22, 23])
+def test_compact_coordinator_layout(height):
+    for width in range(32, 161):
+        home = plain(welcome(width, height, "長" * 80, 87, hc=True, delegated=3))
+        assert len(home.splitlines()) <= height - 4
+        line = plain(footer(width, "openrouter/auto", "COORDINATOR · Delegating", 87))
+        assert get_cwidth(line) <= width
+        if width == 40:
+            assert "Coord" in line and "openrouter/auto" in line

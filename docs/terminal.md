@@ -52,3 +52,13 @@ Edit `tui.json` in the Frea configuration directory and restart. Use this exampl
 ```
 
 Use reduced or off for static activity labels. Streaming still updates the answer. Frame rate is capped at 15 and the flush interval is bounded to 20–200 ms. Non-interactive runs use the local agent without TUI animation or external sign-in.
+
+## Piped sessions
+
+Use `/mode` to inspect permissions and `/mode ask` or `/yolo off` to revoke automatic approval. Select elevated permissions at startup with `--coordinator` or `--yolo`. Piped input cannot raise permissions or answer native confirmation prompts. Invalid permission commands, unknown commands and failed model switches stop the stream with exit code 2.
+
+Use `/usage`, `/agents status`, `/agents history`, `/agents jobs` and `/agents route TASK` for inspection. Both `/new` and a successful model switch clear conversation history and forget reusable HC workers. The original terminals remain available in Herdr.
+
+## Command output limits
+
+Foreground shell tools keep the first 32 KiB of each output stream. Background jobs keep the latest 32 KiB of combined output and mark earlier output as truncated. Frea retains the 64 most recently finished jobs in memory. Running jobs stay available until they finish. Redirect output to a file when you need the full log.

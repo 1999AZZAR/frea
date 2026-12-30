@@ -236,3 +236,20 @@ async def test_account_change_prevents_prompt():
     with pytest.raises(PermissionError):
         await agent.run("private", MagicMock())
     agent.request.assert_awaited_once_with("account/read")
+
+
+def test_transcript_index_updates():
+    app = ui(None)
+    for i in range(100):
+        app.add_card("assistant", "Assistant", "a\n" * 10)
+    app._get_transcript_tokens()
+    total = app._total_lines
+    app.cards[-1].body += "line\n"
+    assert len(app._ends) == 99
+    app._get_transcript_tokens()
+    assert app._total_lines == total + 1
+    app.cards[2].collapsed = True
+    app._get_transcript_tokens()
+    assert app._total_lines == total + 1 - 7
+    app.clear_transcript()
+    assert not app._ends

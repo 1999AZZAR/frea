@@ -75,3 +75,9 @@ In the TUI, open **/agents** to search project terminals and installed templates
 In the TUI, `/agents jobs` lists project terminals. `/agents history` shows recent model delegations in the current conversation. A timeout, cancellation or a new chat can leave a worker running. Check its output before retrying.
 
 The automated tests use simulated HC responses. Live behavior depends on the installed HC version and the child CLI’s readiness and status integration.
+
+### Repeated tasks
+
+Within one user turn, Frea tracks each dispatched template and task, including explicit `/coordinate` requests. It ignores leading and trailing task whitespace for this comparison. A team request containing a repeat is rejected as a whole so the model can submit only new jobs. A new user turn can intentionally repeat a task.
+
+When reusing a worker, Frea compares the last 80 terminal lines before and after delivery and reports inserted or changed lines. Terminal redraws can repeat old text or hide identical output. Inspect the worker with `/agents read ADDRESS` if the result is unclear. Set `coordinator.reuse` to `false` for a fresh worker per task.
