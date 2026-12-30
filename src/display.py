@@ -55,7 +55,10 @@ def welcome(width, height, directory, count, remote=False, compact=False):
         for line in LOGO:
             tokens.append(("", " " * ((width - len(line)) // 2)))
             tokens.extend([(VIOLET, line[:13]), (PEACH, line[13:] + "\n")])
-        center(MUTED, "P E R S O N A   /   F R E A" if not remote else "F R E A")
+        center(
+            MUTED,
+            "One persona. Many agents. One interface." if not remote else "F R E A",
+        )
         tokens.append(("", "\n"))
     else:
         center(PEACH, "F R E A   /   CLI")

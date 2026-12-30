@@ -1,6 +1,10 @@
-# Frea — CLI harness for the Frea persona and HeLa tools
+# Frea — A personal AI orchestrator
 
-Frea supplies the identity and the conversation loop. A model provider supplies inference. HeLa supplies MCP tools. Optional Herdr Core (`hc`) manages sub-agent terminals. Local tools run with your OS permissions.
+**One persona. Many agents. One interface.**
+
+![Blotcat as Frea conducting a model on trumpet, HeLa tools on violin, and Herdr agents on drums](assets/frea-illustrations/01-frea-orchestra.png)
+
+Frea coordinates models, tools, and agents through a unified persona. Your chosen provider runs the model, HeLa supplies MCP tools, and optional Herdr Core (`hc`) manages sub-agent terminals. Local tools run with your OS permissions.
 
 ## Personalize Frea
 
