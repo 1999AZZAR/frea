@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 
-from src import hela, mcp
+from src import hela, mcp, tasks
 from src.executor import ToolRegistry
 
 DEFAULT = "hela_mitosis_get_current_time"
@@ -51,6 +51,12 @@ def opencode_config():
         "FREA_HELA_PROFILE": spec["profile"],
         "FREA_HELA_TOOLS": ",".join(selection()),
     }
+    env["FREA_SHARED_TASKS"] = "1" if tasks.enabled() else "0"
+    if tasks.enabled():
+        env["XDG_STATE_HOME"] = str(
+            Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state").absolute()
+        )
+        env["HC_SESSION"] = os.getenv("HC_SESSION", "")
     if os.getenv("XDG_CONFIG_HOME"):
         env["XDG_CONFIG_HOME"] = os.environ["XDG_CONFIG_HOME"]
     return json.dumps(
@@ -91,6 +97,12 @@ class Bridge:
             "description": "Find HeLa capabilities by keyword. Only entries marked enabled are callable. Search cannot grant permissions.",
             "inputSchema": self.search.schemas()[0]["function"]["parameters"],
         }
+        if tasks.enabled():
+            yield {
+                "name": "project_tasks",
+                "description": tasks.DESCRIPTION,
+                "inputSchema": tasks.SCHEMA,
+            }
         for name, tool in self.allowed.items():
             yield {
                 "name": name,
@@ -101,6 +113,11 @@ class Bridge:
     def call(self, name, args):
         if not isinstance(args, dict):
             raise ValueError("Expected object arguments")
+        if name == "project_tasks" and tasks.enabled():
+            result = tasks.tool(**args)
+            if not result.success:
+                raise ValueError(result.error)
+            return result.output
         if name == "search":
             result = self.search.search(args)
             if not result.success:

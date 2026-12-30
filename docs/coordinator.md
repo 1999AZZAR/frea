@@ -81,3 +81,34 @@ The automated tests use simulated HC responses. Live behavior depends on the ins
 Within one user turn, Frea tracks each dispatched template and task, including explicit `/coordinate` requests. It ignores leading and trailing task whitespace for this comparison. A team request containing a repeat is rejected as a whole so the model can submit only new jobs. A new user turn can intentionally repeat a task.
 
 When reusing a worker, Frea compares the last 80 terminal lines before and after delivery and reports inserted or changed lines. Terminal redraws can repeat old text or hide identical output. Inspect the worker with `/agents read ADDRESS` if the result is unclear. Set `coordinator.reuse` to `false` for a fresh worker per task.
+
+## Shared tasks
+
+Use `/tasks` for a project board that refreshes every three seconds while open. Select a task to see its full title and draft a command. Press Enter in the editor to submit the draft. Use `/tasks list` for a snapshot. These commands also work as `frea tasks ...` from the same project directory without a model.
+
+| Command | Effect |
+|---|---|
+| `/tasks add Review the CLI help` | Save a short, shared task title and return its ID |
+| `/tasks claim 1 reviewer-a` | Atomically claim an open task. Only one concurrent claim wins |
+| `/tasks claim 1 t2` | Link an open task to a live HC terminal in this project. This does not send text |
+| `/tasks run 1 reviewer` | After confirmation, start an installed HC template with the task ID and title. Use this instead of claiming first |
+| `/tasks block 1 reviewer-a` | Mark the owner's task blocked |
+| `/tasks done 1 reviewer-a` | Explicitly close the task. For HC launches use the returned address as owner |
+| `/tasks reopen 1` | Release the claim. The original process keeps running |
+
+**Live status.** Frea checks the HC project label, session and terminal creation time. It shows reported progress, permission or login blocks, idle, unknown status and exit separately from task state. A task stays active until explicitly updated. A terminal without status reporting may show only its lifecycle. The board does not copy terminal output, prompts or credentials.
+
+**Recovery.** Inspect `hc ls` and the original terminal before retrying any unconfirmed dispatch. Frea reserves the task before launching and does not retry automatically. If Frea crashed during dispatch, an operator can reopen a stuck reservation after two minutes. A template's own permissions apply. Confirm only titles and templates you trust.
+
+### Share with a model or OpenCode
+
+The board is available to people by default. Enable the dedicated model tool explicitly when starting Frea or a new pane.
+
+```sh
+FREA_SHARED_TASKS=1 frea --ask
+FREA_SHARED_TASKS=1 frea split opencode+hela shell
+```
+
+The native function is `project_tasks`. OpenCode sees `frea_project_tasks` through the [HeLa bridge](hela.md#opencode-with-hela). Both accept a single `command` string such as `claim 1 reviewer-a`. They support listing, adding, claiming, blocking and completing. Dispatch and reopening are operator commands. Native approvals follow Frea's mode. OpenCode controls its own approvals. The opt-in is independent of the HeLa tool list. Shell access can also reach the local CLI.
+
+**Storage and trust.** Tasks persist across conversations and model switches in a plaintext SQLite file under `$XDG_STATE_HOME/frea/tasks` (default `~/.local/state/frea/tasks`). The resolved working directory determines the board. Use the same state directory to share across processes. New databases use mode 0600. Owner names coordinate cooperating workers and do not authenticate users. Keep secrets out of titles. A model allowed to list tasks can receive the whole project board. Only explicitly added tasks are persisted.

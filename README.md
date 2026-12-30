@@ -40,6 +40,8 @@ frea split shell shell
 
 Split view needs Herdr Core and tmux. Press **Ctrl+B**, then **D** to detach. [Installation, login and resuming panes](docs/terminal.md#native-agent-workspaces)
 
+Use `/tasks` for the [shared project board](docs/coordinator.md#shared-tasks) and live HC status. Preview [automatic HeLa routing](docs/hela.md#automatic-routing) with `/hela route TASK`.
+
 ## Choose a workflow
 
 | Goal | In the terminal UI |

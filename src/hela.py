@@ -120,6 +120,15 @@ def report(registry, action="status", query=""):
         raise ValueError(
             "HeLa not connected · check your stdio launcher and run HeLa doctor"
         )
+    if action == "route":
+        if not query.strip():
+            raise ValueError("Use /hela route TASK")
+        names = ToolSelection(
+            [tool.to_openai_schema() for tool in tools.values()]
+        ).route(query)
+        return "Suggested · " + (
+            ", ".join(names) or "No confident match · use hela_search"
+        )
     if action == "tools":
         matches = catalog(registry, query)
         if not matches:
@@ -136,7 +145,7 @@ def report(registry, action="status", query=""):
         )
     if action != "status":
         raise ValueError(
-            "HeLa commands: status, profiles, tools [filter], inspect NAME, run NAME JSON"
+            "HeLa commands: status, profiles, tools [filter], route TASK, inspect NAME, run NAME JSON"
         )
     groups = {}
     for name in tools:
@@ -179,7 +188,7 @@ def cli(argv):
         "action",
         nargs="?",
         default="status",
-        choices=["status", "doctor", "profiles", "tools", "inspect", "run"],
+        choices=["status", "doctor", "profiles", "tools", "route", "inspect", "run"],
     )
     parser.add_argument("name", nargs="?", default="")
     parser.add_argument("arguments", nargs="?")
@@ -270,6 +279,59 @@ class ToolSelection:
                 self.index[name] = schema
             else:
                 self.base.append(schema)
+
+    def route(self, prompt):
+        """Preload a bounded set of capabilities. Execution still goes through ToolExecutor."""
+        import re
+
+        text = " " + re.sub(r"[^a-z0-9]+", " ", prompt.casefold()).strip() + " "
+        # Curated high-confidence intents avoid advertising broad dispatchers or writes.
+        intents = {
+            "mitosis_get_current_time": (
+                "current time",
+                "what time",
+                "jam berapa",
+                "waktu sekarang",
+            ),
+            "mitosis_convert_time": (
+                "convert time",
+                "convert timezone",
+                "konversi waktu",
+                "konversi jam",
+            ),
+            "mitosis_list_mcp_servers": (
+                "list mcp servers",
+                "daftar server mcp",
+                "status mcp",
+            ),
+            "mitosis_list_skills": ("list skills", "daftar skill"),
+            "genome_analyze_git_changes": (
+                "analyze git changes",
+                "analisis perubahan git",
+            ),
+            "genome_list_missions": ("list missions", "daftar misi"),
+            "genome_search_nodes": ("search memory", "cari memori"),
+            "enzyme_wikipedia_search": ("wikipedia",),
+            "enzyme_academic_search": (
+                "academic search",
+                "research papers",
+                "cari jurnal",
+                "paper ilmiah",
+            ),
+            "enzyme_fact_checker": ("fact check", "cek fakta"),
+            "enzyme_content_summarizer": ("summarize article", "ringkas artikel"),
+            "enzyme_google_search": ("search the web", "web search", "cari di web"),
+        }
+        explicit = re.findall(r"\bhela_[a-z0-9_]+\b", prompt.casefold())
+        candidates = explicit + [
+            "hela_" + key
+            for key, phrases in intents.items()
+            if any(" " + phrase + " " in text for phrase in phrases)
+        ]
+        self.selected = list(
+            dict.fromkeys(PREFIX + n for n in candidates if PREFIX + n in self.index)
+        )[:3]
+        return [n.removeprefix(PREFIX) for n in self.selected]
 
     def schemas(self):
         return (

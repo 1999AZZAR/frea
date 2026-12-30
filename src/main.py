@@ -106,6 +106,10 @@ def main() -> int:
         from src.workspace import cli
 
         return cli(sys.argv[1], sys.argv[2:])
+    if sys.argv[1:2] == ["tasks"]:
+        from src.tasks import cli
+
+        return cli(sys.argv[2:])
     if sys.argv[1:2] == ["agents"]:
         from src.herdr import cli
 

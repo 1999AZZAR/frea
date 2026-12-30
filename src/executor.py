@@ -91,7 +91,9 @@ class ToolRegistry:
                         alias = f"{alias[:53]}_{suffix}"
                     full_name = alias
                 if full_name in self._tools or full_name in {
-                    "delegate_agent", "delegate_team", "agent_status"
+                    "delegate_agent",
+                    "delegate_team",
+                    "agent_status",
                 }:
                     continue
                 desc = t.get("description", f"MCP tool from {server_name}")
@@ -553,6 +555,19 @@ class ToolRegistry:
                 )
             except Exception:
                 pass
+
+        from src import tasks
+
+        if tasks.enabled():
+            registry.register(
+                ToolDefinition(
+                    name="project_tasks",
+                    description=tasks.DESCRIPTION,
+                    parameters=tasks.SCHEMA,
+                    func=tasks.tool,
+                    requires_confirmation=True,
+                )
+            )
 
         if include_mcp:
             try:

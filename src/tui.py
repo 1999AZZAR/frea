@@ -33,6 +33,8 @@ class SlashCommandCompleter(Completer):
         ("/harness", "Install a CLI or sign in"),
         ("/spawn", "Open a native agent or terminal"),
         ("/split", "Tile agents and terminals"),
+        ("/tasks", "Shared project board · live HC status"),
+        ("/hela route", "Preview relevant HeLa tools"),
         ("/agents", "Browse project agents"),
         ("/agents status", "Show coordinator routes, limits and workers"),
         ("/agents route", "Preview a task route without starting a worker"),
@@ -607,6 +609,85 @@ class OpenCodeTUI:
             return
         self.notify("HeLa", report(registry, action or "status", query))
 
+    async def task_board(self, arg):
+        from src import tasks
+        from src.popup import ConfirmPopup, SelectOption, SelectPopup
+
+        if arg:
+            loop = asyncio.get_running_loop()
+
+            async def approve(message):
+                dialog = ConfirmPopup("Dispatch shared task", message)
+                dialog._focus_yes = False
+                return await self.show_dialog(dialog)
+
+            def confirm(message):
+                return asyncio.run_coroutine_threadsafe(approve(message), loop).result()
+
+            self.notify("Tasks", await asyncio.to_thread(tasks.execute, arg, confirm))
+            return
+
+        def options(rows):
+            return [
+                SelectOption(f"#{number} · {title}", number, status.partition(" · ")[2])
+                for number, title, status in rows
+            ] or [SelectOption("No tasks yet", 0, "Enter to draft a task")]
+
+        rows = await asyncio.to_thread(tasks.snapshot)
+        popup = SelectPopup(title="Shared tasks · live · 3s", options=options(rows))
+
+        async def poll():
+            nonlocal rows
+            while True:
+                await asyncio.sleep(3)
+                try:
+                    rows = await asyncio.to_thread(tasks.snapshot)
+                except (OSError, tasks.sqlite3.Error):
+                    popup.title = "Tasks · refresh failed · retrying"
+                else:
+                    popup.title = "Shared tasks · live · 3s"
+                    popup.replace_options(options(rows))
+                self.refresh()
+
+        watcher = asyncio.create_task(poll())
+        try:
+            number = await self.show_dialog(popup)
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+        if number is None:
+            return
+        draft = "/tasks add "
+        if number:
+            for key, title, status in rows:
+                if key == number:
+                    self.notify(status, title)
+                    break
+            choices = [
+                ("Add task", "add ", "TITLE"),
+                ("Claim", f"claim {number} ", "OWNER or HC address"),
+                ("Send to HC", f"run {number} ", "TEMPLATE · confirm before sending"),
+                ("Mark blocked", f"block {number} ", "OWNER"),
+                ("Mark done", f"done {number} ", "OWNER"),
+                ("Reopen", f"reopen {number}", "Release claim · does not stop HC"),
+            ]
+            command = await self.show_dialog(
+                SelectPopup(
+                    title=f"Task #{number} · draft command",
+                    options=[
+                        SelectOption(label, value, hint)
+                        for label, value, hint in choices
+                    ],
+                )
+            )
+            if not command:
+                return
+            draft = "/tasks " + command
+        if self.input_buffer.text:
+            self.notify("Draft", draft)
+        else:
+            self.input_buffer.document = Document(draft, len(draft))
+
     async def agent_picker(self):
         from src import herdr
         from src.popup import SelectOption, SelectPopup
@@ -884,6 +965,9 @@ class OpenCodeTUI:
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
 
+        if cmd == "/tasks":
+            await self.task_board(arg)
+            return
         if cmd in ("/spawn", "/split", "/harness"):
             await self.open_workspace(cmd, arg)
             return
@@ -1861,6 +1945,10 @@ class OpenCodeREPL:
                         "Use /mode ask or /yolo off. Select elevated permissions at startup."
                     )
                 return False, "Native permissions · " + executor.mode.upper()
+            if cmd == "/tasks":
+                from src.tasks import command
+
+                return False, command(arg)
             if cmd == "/usage" and self.agent_loop:
                 return False, self.agent_loop.usage.summary()
             if cmd == "/agents" and executor:

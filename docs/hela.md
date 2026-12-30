@@ -64,3 +64,9 @@ FREA_HELA_TOOLS=hela_mitosis_get_current_time,hela_mitosis_convert_time frea spa
 The bridge requires one enabled managed runtime. Choose a profile with `FREA_HELA_PROFILE` when needed. Custom server overrides, unknown names and wildcards are rejected. Existing running panes retain their original selection. To use the same surface from another trusted MCP client, configure an absolute path to `src/frea` with arguments `hela serve` and require approval in that client. This command speaks newline-delimited MCP over stdio and returns text results.
 
 **Trust boundary.** Frea injects a process-local OpenCode configuration and requests `ask` for `frea_*`. It leaves user and project files untouched. Keep the server name `frea` free. If `OPENCODE_CONFIG_CONTENT` is already set, configure the server in your existing settings instead. The MCP bridge enforces the tool list but does not display confirmation prompts. The client owns approvals. Its shell, existing MCP servers and other permissions remain independent. Each pane starts its own runtime process and can share the same HeLa data. Avoid concurrent writes to the same resources. Never grant a broad dispatcher or shell tool on the assumption that its name restricts its effects.
+
+## Automatic routing
+
+Native Frea matches explicit tool names and common English and Indonesian phrases against the connected catalog at the start of each turn. It preloads up to three matching schemas. For example, `Jam berapa di Tokyo?` suggests the clock and `cek fakta` suggests the fact checker. Unmatched requests retain `hela_search`. Preview the selection with `/hela route Jam berapa di Tokyo?` or `frea hela route "Jam berapa di Tokyo?"`.
+
+Routing does not execute tools or change approvals. The model chooses whether to call them. OpenCode's bridge keeps its explicit allowlist. To share project tasks with that client, see [shared tasks](coordinator.md#shared-tasks).

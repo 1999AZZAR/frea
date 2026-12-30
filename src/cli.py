@@ -25,7 +25,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> CLIConfig:
     parser = argparse.ArgumentParser(
         prog="frea",
         description="Frea — A personal AI orchestrator that coordinates models, tools, and agents through a unified persona.",
-        epilog="Commands: frea persona, frea hela --help, frea agents --help, frea harness, frea spawn NAME, frea split NAME NAME.",
+        epilog="Commands: frea persona, frea hela --help, frea agents --help, frea tasks --help, frea harness, frea spawn NAME, frea split NAME NAME.",
     )
     parser.add_argument(
         "-p",
