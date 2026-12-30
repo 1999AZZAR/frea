@@ -31,7 +31,9 @@ def fit(value, width):
     return value
 
 
-def welcome(width, height, directory, count, remote=False, compact=False):
+def welcome(
+    width, height, directory, count, remote=False, compact=False, hc=False, delegated=0
+):
     width = max(1, width - 1)
     tokens = []
 
@@ -64,17 +66,22 @@ def welcome(width, height, directory, count, remote=False, compact=False):
         center(PEACH, "F R E A   /   CLI")
     center(TEXT, directory)
     if not remote:
-        center(
-            GREEN if count else MUTED,
-            f"● HeLa   ·   {count} tools registered"
-            if count
-            else "HeLa offline   ·   /mcp",
-        )
+        hela = f"● HeLa · {count} tools" if count else "HeLa offline · /mcp"
+        herdr = f"Herdr · {delegated} allowed" if delegated else "Herdr · manual"
+        if hc and get_cwidth(hela + herdr) + 5 <= width:
+            center(TEXT, hela + "   │ " + herdr)
+        else:
+            center(GREEN if count else MUTED, hela)
+
     if height >= 12:
         tokens.append(("", "\n"))
     actions = [
         ("/connect", "Models and agents"),
-        ("/model", "Select a model"),
+        ("/agents", "Project agents")
+        if hc and not remote
+        else ("/disconnect", "Return to Frea")
+        if remote
+        else ("/model", "Select a model"),
         ("/hela tools", "Browse HeLa tools")
         if count and not remote
         else ("/status", "Session details"),
@@ -95,9 +102,16 @@ def welcome(width, height, directory, count, remote=False, compact=False):
     return tokens
 
 
-def footer(width, model, state, count):
+def footer(width, model, state, count, usage=None):
     budget = max(0, width - 2)
     right = "/help" if width < 80 else "Ctrl+O fold   /help"
+    if usage and usage.measured and width >= 100:
+        mark = "+" if usage.measured < usage.calls else ""
+        detail = f"{usage.inputs + usage.outputs:,}{mark} tok"
+        if usage.priced == usage.calls:
+            detail += f" · ${usage.cost:.4f}"
+        if len(detail) + len(state) + len(right) + 40 < width:
+            right = detail + "   " + right
     if budget < len(right) + len(state) + 5:
         return [(TEXT, fit(state, budget))]
     left = " " + state

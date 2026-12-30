@@ -73,7 +73,7 @@ def project_label():
     return "frea=" + hashlib.sha256(os.fsencode(Path.cwd())).hexdigest()[:20]
 
 
-def _terminals():
+def project_terminals():
     rows = _request("ls", "--all", "--label", project_label()).get("terminals", [])
     return {
         row["address"]: row
@@ -95,7 +95,7 @@ def delegation_templates():
     )
 
 
-def _templates():
+def installed_templates():
     return {
         item["name"]: item.get("description", "")
         for item in _request("templates").get("templates", [])
@@ -104,7 +104,7 @@ def _templates():
 
 
 def _run(target, text, *, background):
-    if not target or target.startswith("-") or target not in _templates():
+    if not target or target.startswith("-") or target not in installed_templates():
         raise ValueError("Choose an installed template from agents templates")
     if not text.strip() or text.lstrip().startswith("-"):
         raise ValueError("Provide a task starting with a word")
@@ -156,7 +156,7 @@ def delegate(template, task):
 
 def execute(action="list", target="", text=""):
     if action == "templates":
-        templates = _templates()
+        templates = installed_templates()
         return (
             "\n".join(f"{k}  {v}" for k, v in templates.items())
             or "No hc templates. Add a trusted template under herdr-core/templates."
@@ -169,7 +169,7 @@ def execute(action="list", target="", text=""):
         return f"{address} · delivery unconfirmed. Inspect with hc attach {address} before retrying."
     if action not in ("list", "read", "send", "interrupt"):
         raise ValueError(HELP)
-    terminals = _terminals()
+    terminals = project_terminals()
     if action == "list":
         return (
             "\n".join(
@@ -213,3 +213,30 @@ def cli(argv):
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1
+
+
+def suggest_template(task, allowed):
+    """Make an advisory match only when one allowed role is clearly preferred."""
+    roles = {
+        "reviewer": {"review", "audit", "periksa", "tinjau", "reviewer"},
+        "researcher": {"research", "investigate", "riset", "teliti", "researcher"},
+        "coder": {
+            "implement",
+            "fix",
+            "refactor",
+            "perbaiki",
+            "implementasikan",
+            "coder",
+        },
+        "tester": {"test", "tests", "testing", "uji", "tester"},
+    }
+    words = set(re.findall(r"\w+", task.casefold()))
+    scores = {}
+    for name in allowed:
+        parts = set(re.findall("[a-z0-9]+", name.lower()))
+        keywords = set().union(*(roles.get(part, {part}) for part in parts))
+        scores[name] = len(words & keywords)
+    best = max(scores.values(), default=0)
+    if best and list(scores.values()).count(best) == 1:
+        return max(scores, key=scores.get)
+    return None

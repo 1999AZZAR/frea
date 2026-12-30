@@ -33,6 +33,9 @@ class SessionState:
 
 HELP_TEXT = """Available commands:
   /help                 - Display this help message
+  /save NAME            - Save native conversation locally (plaintext)
+  /sessions [NAME]      - Browse or restore saved conversations
+  /usage                - Show reported native token usage and cost
   /persona [reload]     - Show or reload Frea's local identity
   /agents               - Herdr Core: templates, list, run, read, send, interrupt
   /hela                 - HeLa status, doctor, profiles, tools [filter], inspect NAME, run NAME JSON

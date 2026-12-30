@@ -78,10 +78,15 @@ class OpenAIProvider(BaseModelProvider):
     def _stream(self, kwargs):
         chunks = []
         calls = {}
+        usage = None
+        if type(self) in (OpenAIProvider, OpenRouterProvider):
+            kwargs["stream_options"] = {"include_usage": True}
         with self.client.chat.completions.create(stream=True, **kwargs) as stream:
             for chunk in stream:
                 if self.cancelled.is_set():
                     raise InterruptedError("Cancelled")
+                if getattr(chunk, "usage", None) is not None:
+                    usage = chunk.usage
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
@@ -101,6 +106,7 @@ class OpenAIProvider(BaseModelProvider):
                 ToolCall(cid, name, json.loads(args or "{}"))
                 for cid, name, args in calls.values()
             ],
+            usage=usage,
         )
 
     def generate(
@@ -179,7 +185,11 @@ class OpenAIProvider(BaseModelProvider):
                     ToolCall(id=tc.id, name=tc.function.name, arguments=args)
                 )
 
-        return ModelResponse(content=content, tool_calls=tool_calls)
+        return ModelResponse(
+            content=content,
+            tool_calls=tool_calls,
+            usage=getattr(response, "usage", None),
+        )
 
 
 class OpenRouterProvider(OpenAIProvider):

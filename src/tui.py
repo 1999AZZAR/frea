@@ -22,10 +22,13 @@ class SlashCommandCompleter(Completer):
     """Autocompleter for interactive slash commands."""
 
     COMMANDS = [
+        ("/usage", "Native token usage and reported cost"),
+        ("/save", "Save a named local conversation"),
+        ("/sessions", "Open saved conversations for this project"),
         ("/persona", "View or reload the Frea persona"),
         ("/agents", "Manage project sub-agents with Herdr Core"),
         ("/hela", "HeLa workspace, profiles and tools"),
-        ("/connect", "Connect Codex or Gemini CLI"),
+        ("/connect", "Choose a model provider or external CLI"),
         ("/agent", "Choose agent"),
         ("/disconnect", "Return to Frea"),
         ("/new", "Start a fresh conversation"),
@@ -93,6 +96,10 @@ class OpenCodeTUI:
         self.fps = max(1, min(15, config.get("animation_fps", 8)))
         self.interval = max(20, min(200, config.get("stream_interval_ms", 50))) / 1000
         self.remote = self.active = self.login_card = None
+        from src.herdr import executable
+
+        self.has_hc = bool(executable())
+        self.activity = ""
         self.saved_history = []
         self._offset = 0
         self._cache = {}
@@ -303,6 +310,8 @@ class OpenCodeTUI:
             self.repl.hela_count,
             bool(self.remote),
             bool(self.cards),
+            hc=self.has_hc,
+            delegated=len(self.repl.delegated),
         )
         for style, text in header_tokens:
             tokens.append((style, text, _bg_mouse))
@@ -574,11 +583,138 @@ class OpenCodeTUI:
             return
         self.notify("HeLa", report(registry, action or "status", query))
 
+    async def agent_picker(self):
+        from src import herdr
+        from src.popup import SelectOption, SelectPopup
+
+        self.activity = "Loading agents"
+        self.refresh()
+        terminals = await asyncio.to_thread(herdr.project_terminals)
+        templates = await asyncio.to_thread(herdr.installed_templates)
+
+        def choices():
+            options = [
+                SelectOption(
+                    f"{address} · {row['template']}",
+                    ("read", address),
+                    row.get("status") or row.get("state") or "unknown",
+                    "Read output",
+                )
+                for address, row in terminals.items()
+            ]
+            for name, desc in sorted(templates.items()):
+                if not name or name.startswith("-") or any(c.isspace() for c in name):
+                    continue
+                mode = "Auto allowed" if name in self.repl.delegated else "Manual"
+                options.append(
+                    SelectOption(
+                        name,
+                        ("run", name),
+                        f"{mode} · {desc}" if desc else mode,
+                        "Draft task",
+                    )
+                )
+            return options
+
+        options = choices()
+        if not options:
+            self.notify(
+                "Herdr Core",
+                "No project agents. Add a template under ~/.config/herdr-core/templates/ and reopen /agents.",
+            )
+            return
+        popup = SelectPopup(
+            title="Herdr · live · 3s",
+            options=options,
+            placeholder="Search agents and templates…",
+        )
+
+        async def poll():
+            nonlocal terminals
+            while True:
+                await asyncio.sleep(3)
+                try:
+                    terminals = await asyncio.to_thread(herdr.project_terminals)
+                except (OSError, ValueError):
+                    popup.title = "Herdr · refresh failed · reopen /agents"
+                    self.refresh()
+                    return
+                popup.replace_options(choices())
+                self.refresh()
+
+        watcher = asyncio.create_task(poll())
+        try:
+            choice = await self.show_dialog(popup)
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+        if not choice:
+            return
+        action, target = choice
+        if action == "run":
+            draft = f"/agents run {target} "
+            if self.input_buffer.text:
+                self.notify("Draft task", draft + "TASK")
+            else:
+                self.input_buffer.document = Document(draft, len(draft))
+            return
+        self.activity = f"Reading {target}"
+        self.refresh()
+        output = await asyncio.to_thread(herdr.execute, "read", target)
+        self.notify(
+            f"{target} · {terminals.get(target, {}).get('template', 'Herdr')}", output
+        )
+
+    async def snapshots(self, cmd, name):
+        from src import sessions
+        from src.popup import SelectOption, SelectPopup, ConfirmPopup
+
+        if self.remote:
+            raise ValueError("Return with /agent frea to manage native conversations.")
+        if cmd == "/save":
+            path = await asyncio.to_thread(sessions.save, name, self.session)
+            self.notify("Saved locally", str(path))
+            return
+        if not name:
+            names = await asyncio.to_thread(sessions.names)
+            if not names:
+                self.notify(
+                    "Sessions", "Use /save NAME to save a conversation in this project."
+                )
+                return
+            name = await self.show_dialog(
+                SelectPopup("Project sessions", [SelectOption(n, n) for n in names])
+            )
+            if not name:
+                return
+        snapshot = await asyncio.to_thread(sessions.load, name)
+        popup = ConfirmPopup(
+            f"Open {name}?",
+            f"Saved model · {snapshot['model']}\nActive model · {self.session.current_model}\nFuture prompts can share restored messages with the active provider.",
+        )
+        popup._focus_yes = False
+        if await self.show_dialog(popup):
+            self.saved_history = self.session.history.copy()
+            self.restore_history(snapshot["history"])
+
+    def restore_history(self, history):
+        self.reset_session()
+        self.session.history = history
+        for msg in history:
+            self.add_card(msg["role"], msg["role"], msg["content"])
+        self.session.last_response = history[-1]["content"]
+
     async def _handle_slash_command(self, text: str) -> None:
         parts = text.split(maxsplit=1)
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
 
+        if cmd in ("/save", "/sessions"):
+            await self.snapshots(cmd, arg)
+            return
+        if cmd == "/usage":
+            self.notify("Native usage", self.agent_loop.usage.summary())
+            return
         if cmd == "/persona":
             from src.persona import persona_status
 
@@ -605,6 +741,9 @@ class OpenCodeTUI:
             if self.remote:
                 self.notify("Herdr Core", "Use /agent frea to manage Frea's sub-agents")
                 return
+            if not arg:
+                await self.agent_picker()
+                return
             if arg in ("help", "--help"):
                 self.notify("Herdr Core", herdr.HELP)
                 return
@@ -615,6 +754,8 @@ class OpenCodeTUI:
                 ):
                     self.notify("Herdr Core", "Cancelled")
                     return
+            self.activity = f"Herdr · {action}"
+            self.refresh()
             self.notify(
                 "Herdr Core",
                 await asyncio.to_thread(herdr.execute, action, target, text_arg),
@@ -690,21 +831,7 @@ class OpenCodeTUI:
 
                 async def refresh_catalog():
                     models = await asyncio.to_thread(fetch_gateway_models)
-                    current = (
-                        popup._filtered[popup._cursor].value
-                        if popup._filtered
-                        else None
-                    )
-                    popup._all_options = models
-                    popup._apply_filter(popup._filter)
-                    popup._cursor = next(
-                        (
-                            i
-                            for i, m in enumerate(popup._filtered)
-                            if m.value == current
-                        ),
-                        0,
-                    )
+                    popup.replace_options(models)
                     self.refresh()
 
                 catalog = asyncio.create_task(refresh_catalog())
@@ -935,12 +1062,9 @@ class OpenCodeTUI:
             elif cmd == "/resume":
                 if not self.saved_history:
                     raise ValueError("No previous local conversation")
-                old = self.session.history.copy()
-                self.reset_session()
-                self.session.history, self.saved_history = self.saved_history, old
-                for msg in self.session.history:
-                    self.add_card(msg["role"], msg["role"], msg["content"])
-                self.session.last_response = self.session.history[-1]["content"]
+                previous = self.saved_history
+                self.saved_history = self.session.history.copy()
+                self.restore_history(previous)
                 return
             else:
                 self.saved_history = self.session.history.copy()
@@ -986,12 +1110,19 @@ class OpenCodeTUI:
         except asyncio.CancelledError:
             if self.remote:
                 await self.disconnect()
-            self.notify("Cancelled", "Operation interrupted")
+            if self.activity in ("Herdr · run", "Herdr · send", "Herdr · interrupt"):
+                self.notify(
+                    "Herdr Core",
+                    "Stopped waiting. The request may still run. Check /agents list before retrying.",
+                )
+            else:
+                self.notify("Cancelled", "Operation interrupted")
         except Exception as exc:
             self.add_card("error", "Error", str(exc) or type(exc).__name__)
         finally:
             self.is_running = False
             self.active = None
+            self.activity = ""
             self.refresh()
 
     async def _run_agent_task(self, text):
@@ -1021,42 +1152,67 @@ class OpenCodeTUI:
                 self.refresh()
 
         async def tick():
-            frame = 0
             deadline = started + 0.2
+            frame = 0
             while True:
-                await asyncio.sleep(self.interval)
+                await asyncio.sleep(
+                    min(self.interval, 1 / self.fps)
+                    if self.motion == "normal"
+                    else self.interval
+                )
                 flush()
                 now = loop.time()
                 if (
-                    self.motion != "normal"
-                    or now < deadline
+                    now < deadline
                     or self._is_dialog_active
                     or self._user_scrolled_line is not None
                 ):
                     continue
+                changed = False
                 if tools:
-                    tools[-1].status = f"running · {int(now-started)}s"
-                if answer.status and not answer.status.startswith("Stopping"):
-                    label = answer.status.lstrip("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏ ")
-                    answer.status = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[frame % 10] + " " + label
+                    elapsed = f"running · {int(now-started)}s"
+                    if tools[-1].status != elapsed:
+                        tools[-1].status = elapsed
+                        changed = True
+                if (
+                    self.motion == "normal"
+                    and answer.status
+                    and not answer.status.startswith("Stopping")
+                ):
+                    frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+                    label = answer.status.lstrip(frames + " ")
+                    answer.status = frames[frame % len(frames)] + " " + label
                     frame += 1
+                    changed = True
+                if changed:
                     self.refresh()
-                deadline = now + 1 / self.fps
+                interval = 1 / self.fps if self.motion == "normal" else 1
+                deadline += (int((now - deadline) / interval) + 1) * interval
 
         def tool_start(name, args):
             nonlocal started
             started = loop.time()
             flush()
-            answer.status = "Running " + name + "…"
-            tools.append(self.add_card("tool", "$ " + name, "", status="running"))
+            from src.display import fit
+
+            label = "$ " + name
+            if name == "delegate_agent":
+                label = "Herdr · " + fit(str(args.get("template", "")), 32)
+                self.activity = "Delegating"
+            answer.status = "Running " + label.removeprefix("$ ") + "…"
+            tools.append(self.add_card("tool", label, "", status="running"))
             self.refresh()
 
         def tool_end(output, success):
             if tools:
                 card = tools.pop()
+                elapsed = loop.time() - started
                 card.status = "✓ completed" if success else "failed"
+                if success and elapsed >= 1:
+                    card.status += f" · {elapsed:.1f}s"
                 card.body = str(output)
                 card.collapsed = True
+            self.activity = ""
             answer.status = "Processing…"
             self.refresh()
 
@@ -1177,6 +1333,14 @@ class OpenCodeTUI:
                     if self.active:
                         self.active.cancel()
                 else:
+                    if (
+                        self.activity == "Delegating"
+                        and not self.agent_loop.cancelled.is_set()
+                    ):
+                        self.notify(
+                            "Herdr Core",
+                            "Frea will stop after the call returns. Check /agents list for ongoing work.",
+                        )
                     self.agent_loop.cancelled.set()
                     for card in reversed(self.cards):
                         if card.kind == "assistant":
@@ -1241,7 +1405,7 @@ class OpenCodeTUI:
             state = (
                 "Menu"
                 if self._is_dialog_active
-                else "Working"
+                else self.activity or "Working"
                 if self.is_running
                 else "Idle"
             )
@@ -1250,6 +1414,7 @@ class OpenCodeTUI:
                 self.session.current_model,
                 state,
                 0 if self.remote else self.repl.hela_count,
+                usage=None if self.remote else getattr(self.agent_loop, "usage", None),
             )
 
         status_bar = Window(
@@ -1343,7 +1508,18 @@ class OpenCodeREPL:
 
     def update_tools(self):
         registry = getattr(getattr(self.agent_loop, "executor", None), "registry", None)
-        self.session.tool_names = list(getattr(registry, "_tools", {}))
+        definitions = getattr(registry, "_tools", {})
+        self.session.tool_names = list(definitions)
+        delegate = (
+            definitions.get("delegate_agent")
+            if "delegate_agent" in self.session.tool_names
+            else None
+        )
+        self.delegated = (
+            set(delegate.parameters["properties"]["template"]["enum"])
+            if delegate
+            else set()
+        )
         self.hela_count = sum(
             n.startswith("hela-runtime_") for n in self.session.tool_names
         )

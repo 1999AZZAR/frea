@@ -63,3 +63,13 @@ def test_config_readonly_fallback(tmp_path, monkeypatch):
     path.parent.mkdir()
     path.write_text('{"model":"custom"}')
     assert load_frea_config()["model"] == "custom"
+
+
+def test_herdr_home_and_remote():
+    home = plain(welcome(80, 24, "/tmp", 42, hc=True, delegated=2))
+    assert "Herdr · 2 allowed" in home and "/agents" in home
+    remote = plain(welcome(80, 24, "/tmp", 42, remote=True, hc=True))
+    assert "/disconnect" in remote and "/agents" not in remote
+    for width in range(25, 110):
+        line = plain(footer(width, "模型" * 40, "Loading agents", 100))
+        assert get_cwidth(line) <= width

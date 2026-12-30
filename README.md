@@ -6,6 +6,12 @@
 
 Frea coordinates models, tools, and agents through a unified persona. Your chosen provider runs the model, HeLa supplies MCP tools, and optional Herdr Core (`hc`) manages sub-agent terminals. Local tools run with your OS permissions.
 
+## Inside the terminal
+
+- **/agents** refreshes project terminal status every three seconds while open. Filter by name or status, then select a terminal to inspect its output. With delegation enabled, Frea suggests a matching role for common English and Indonesian review, research, coding and testing requests. The model decides whether to delegate. Existing approvals still apply.
+- **/save NAME** saves a new plaintext snapshot of completed native turns under `$XDG_STATE_HOME/frea/sessions` (default `~/.local/state/frea/sessions`). Choose a new name for each snapshot. Avoid saving sensitive conversations. **/sessions** lists snapshots for the current directory. **/sessions NAME** asks before restoring into the current model and persona. **/resume** returns to the prior conversation when available.
+- **/usage** shows native provider token and cost totals since launch, including intermediate model calls. Coverage counts identify missing measurements. External CLI and sub-agent usage is excluded. Wide terminals show reported tokens in the footer (`+` means partial coverage) and cost when fully reported.
+
 ## Personalize Frea
 
 Run `src/frea persona` or use **/persona** to see the active directory and filenames. A fresh setup creates `~/.config/frea/persona/IDENTITY.md` (under `$XDG_CONFIG_HOME` when set). Edit it and use **/persona reload** to start a fresh context. The native loop keeps the same persona when switching model providers. Connecting a separate Codex or Gemini CLI hands control to that CLI until **/agent frea**.
@@ -25,7 +31,7 @@ src/frea agents send t1 "Summarize the highest priority issue"
 src/frea agents interrupt t1
 ```
 
-In the TUI use **/agents** with the same arguments. Run, send and interrupt require confirmation there. Manual commands work independently of model delegation. The adapter passes your task without adding conversation history or persona files. Herdr manages execution and terminal state. Directory labels filter the list and targets, but provide no sandbox. A template can access workspace files and run commands. After a timeout, check the list before retrying.
+In the TUI, open **/agents** to search project terminals and installed templates. Pick a terminal to read its output or a template to draft a task. Type the task and press Enter to review it. **Auto allowed** means the model may request that template under your approval settings. **Manual** means only you can select it through this menu. The same CLI arguments also work after **/agents**. Run, send and interrupt require confirmation there. Manual commands work independently of model delegation. The adapter passes your task without adding conversation history or persona files. Herdr manages execution and terminal state. Directory labels filter the list and targets, but provide no sandbox. A template can access workspace files and run commands. After a timeout, check the list before retrying.
 
 ### Let Frea choose sub-agents
 
@@ -100,7 +106,7 @@ Restart Frea and use **/mcp** to toggle hela-runtime or **/status** to inspect r
 
 - **Enter** sends. **Esc then Enter** inserts a newline. The editor grows to six lines. Use **PgUp/PgDn** to scroll and **Ctrl+O** to fold a card.
 - **/status** shows the active provider or external connection. Token and quota information is shown when reported by Codex. **/model** opens the picker. Switching local models clears the session. Explicit gateway model identifiers include `zen/MODEL` and `kilo/MODEL`. Unknown local model IDs may resolve to OpenRouter. Check /status before sending private material.
-- **/clear** clears the screen. **/new** starts a fresh conversation. **/resume** switches to the previous conversation within the same connection if supported. Local history is held in memory. Frea sends up to 20 prior successful user/assistant messages. **/compact** trims local history to ten messages. External agents manage their own context.
+- **/clear** clears the screen. **/new** starts a fresh conversation. **/resume** switches to the previous conversation within the same connection if supported. Local history stays in memory unless explicitly saved. Frea sends up to 20 prior successful user/assistant messages. **/compact** trims local history to ten messages. External agents manage their own context.
 - **Ctrl+C** during work requests cancellation. External interruption closes the connection. Local network reads may wait for the next chunk or timeout. Background jobs can outlive a turn. Cancellation cannot undo completed changes. While idle Ctrl+C clears your draft or exits if empty.
 - Review permission prompts with PgUp/PgDn. **N** rejects, **Y** approves once. Local writes, shell execution and MCP calls require approval by default. External agents decide which operations require a request. Frea declines unsupported permission requests.
 - **/help**, **/skills**, **/mcp**, **/expand**, **/collapse** and **/exit** provide additional controls.

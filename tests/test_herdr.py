@@ -146,3 +146,44 @@ def test_native_delegation(monkeypatch, mode):
         assert launches[0][:2] == ("--timeout", "45")
     monkeypatch.setenv("HC_TERMINAL_ID", "t4")
     assert not herdr.delegation_templates()
+
+
+@pytest.mark.asyncio
+async def test_agent_picker(monkeypatch):
+    from unittest.mock import Mock, AsyncMock
+    from src.agent import AgentLoop
+    from src.executor import ToolExecutor, ToolRegistry
+    from src.tui import OpenCodeREPL, OpenCodeTUI
+
+    ui = OpenCodeTUI(OpenCodeREPL(AgentLoop(Mock(), ToolExecutor(ToolRegistry()))))
+    monkeypatch.setattr(
+        herdr,
+        "project_terminals",
+        lambda: {"t1": {"template": "reviewer", "status": "idle"}},
+    )
+    monkeypatch.setattr(
+        herdr, "installed_templates", lambda: {"reviewer": "Check the diff"}
+    )
+    execute = Mock(return_value="No issues found")
+    monkeypatch.setattr(herdr, "execute", execute)
+    ui.show_dialog = AsyncMock(return_value=("run", "reviewer"))
+    await ui.dispatch("/agents")
+    assert ui.input_buffer.text == "/agents run reviewer "
+    assert ui.input_buffer.cursor_position == len(ui.input_buffer.text)
+    popup = ui.show_dialog.await_args.args[0]
+    assert [opt.value for opt in popup._filtered] == [
+        ("read", "t1"),
+        ("run", "reviewer"),
+    ]
+    ui.input_buffer.text = "draft"
+    await ui.dispatch("/agents")
+    assert ui.input_buffer.text == "draft"
+    ui.approve = AsyncMock(return_value=False)
+    await ui.dispatch("/agents run reviewer review this")
+    ui.approve.assert_awaited_once()
+    execute.assert_not_called()
+    ui.show_dialog.return_value = ("read", "t1")
+    await ui.dispatch("/agents")
+    execute.assert_called_once_with("read", "t1")
+    assert ui.cards[-1].body == "No issues found"
+    assert not ui.activity

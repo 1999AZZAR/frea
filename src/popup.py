@@ -159,6 +159,14 @@ class SelectPopup(Generic[T]):
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def replace_options(self, options):
+        current = self._filtered[self._cursor].value if self._filtered else None
+        self._all_options = options
+        self._apply_filter(self._filter)
+        self._cursor = next(
+            (i for i, item in enumerate(self._filtered) if item.value == current), 0
+        )
+
     def _apply_filter(self, query: str) -> None:
         self._filter = query
         q = query.lower().strip()
@@ -210,6 +218,8 @@ class SelectPopup(Generic[T]):
             )
             prefix = "❯ " if is_focused else ("● " if is_current else "  ")
             column = min(42, max(22, width // 2)) if width >= 54 else width
+            if width < 54 and width >= 26 and opt.description:
+                column = width - 12
             label = fit(prefix + opt.label, column)
             tokens.append((style, label + " " * (column - get_cwidth(label))))
             if width > column:
